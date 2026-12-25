@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import os
 import requests
 
@@ -7,6 +8,7 @@ def _config() -> tuple[str, str] | None:
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
+        print("[supabase_store] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY")
         return None
     return url, key
 
@@ -24,6 +26,7 @@ def get_cached_run(cache_key: str) -> dict | None:
             timeout=8,
         )
         if not resp.ok:
+            print(f"[supabase_store] GET failed {resp.status_code}: {resp.text[:300]}")
             return None
         rows = resp.json()
         if not rows:
@@ -31,7 +34,8 @@ def get_cached_run(cache_key: str) -> dict | None:
         payload = dict(rows[0]["payload"])
         payload["cached"] = True
         return payload
-    except Exception:
+    except Exception as exc:
+        print(f"[supabase_store] GET exception: {exc}")
         return None
 
 
@@ -48,19 +52,20 @@ def save_cached_run(
     if not cfg:
         return
     url, key = cfg
+    clean_payload = json.loads(json.dumps(payload, default=str))
     row = {
         "cache_key": cache_key,
         "target": target,
         "period_min": period_min,
         "period_max": period_max,
         "include_tpf": include_tpf,
-        "sector_label": payload.get("sector_label"),
-        "vetting_score": payload.get("vetting_score"),
-        "vetting_disposition": payload.get("vetting_disposition"),
-        "payload": payload,
+        "sector_label": clean_payload.get("sector_label"),
+        "vetting_score": clean_payload.get("vetting_score"),
+        "vetting_disposition": clean_payload.get("vetting_disposition"),
+        "payload": clean_payload,
     }
     try:
-        requests.post(
+        resp = requests.post(
             f"{url}/rest/v1/vetting_runs?on_conflict=cache_key",
             json=row,
             headers={
@@ -71,8 +76,12 @@ def save_cached_run(
             },
             timeout=8,
         )
-    except Exception:
-        pass
+        if not resp.ok:
+            print(f"[supabase_store] SAVE failed {resp.status_code}: {resp.text[:300]}")
+        else:
+            print(f"[supabase_store] SAVED {cache_key}")
+    except Exception as exc:
+        print(f"[supabase_store] SAVE exception: {exc}")
 
 
 def list_recent_runs(limit: int = 20) -> list[dict]:
@@ -91,6 +100,10 @@ def list_recent_runs(limit: int = 20) -> list[dict]:
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=8,
         )
-        return resp.json() if resp.ok else []
-    except Exception:
+        if not resp.ok:
+            print(f"[supabase_store] LIST failed {resp.status_code}: {resp.text[:300]}")
+            return []
+        return resp.json()
+    except Exception as exc:
+        print(f"[supabase_store] LIST exception: {exc}")
         return []
