@@ -1288,11 +1288,9 @@
       } finally {
         clearTimeout(tWorking);
         clearTimeout(tSolving);
-        clearTimeout(timeoutId);
         setOverlay(false);
         btn.disabled = false;
-        btn.textContent = "Analyze"
-        isRunning = false
+        btn.textContent = "Analyze";
       }
     }
 
@@ -1331,4 +1329,4 @@
     syncHistoryVisibility();
   </script>
 </body>
-</html>
+</html> 
