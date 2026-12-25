@@ -1,0 +1,828 @@
+from __future__ import annotations
+from dataclasses import dataclass, field
+from typing import TypedDict
+import numpy as np
+import lightkurve as lk
+
+
+class VettingDiagnostics(TypedDict):
+    odd_even_ratio: float | None
+    odd_even_sigma: float | None
+    secondary_depth_ratio: float | None
+    boundary_hit: bool
+    sector_label: str | None
+    n_cadences: int
+    n_transits_observed: int
+    n_transits_detected: int
+    v_shape_ratio: float | None
+    jackknife_max_shift: float | None
+    transit_snr: float | None
+    red_noise_snr: float | None
+    duration_period_ratio: float | None
+    split_depth_ratio: float | None
+    centroid_shift_px: float | None
+    neighbor_count_gaia: int | None
+    dilution_frac_gaia: float | None
+
+
+class TPFDiagnostics(TypedDict):
+    centroid_shift_px: float | None
+    neighbor_count_gaia: int | None
+    dilution_frac_gaia: float | None
+    warnings: list[str]
+    tpf_used: bool
+    gaia_status: str
+
+
+@dataclass
+class TransitResult:
+    target: str
+    period_days: float
+    t0_btjd: float
+    duration_days: float
+    depth_frac: float
+    radius_ratio: float
+    half_period_ratio: float | None
+    double_period_ratio: float | None
+    warnings: list[str]
+    raw_time: np.ndarray
+    raw_flux: np.ndarray
+    clean_time: np.ndarray
+    clean_flux: np.ndarray
+    period_grid: np.ndarray
+    bls_power: np.ndarray
+    folded_phase: np.ndarray
+    folded_flux: np.ndarray
+    binned_phase: np.ndarray
+    binned_flux: np.ndarray
+    odd_even_ratio: float | None = None
+    secondary_depth_ratio: float | None = None
+    boundary_hit: bool = False
+    sector_label: str | None = None
+    n_cadences: int = 0
+    suggested_periods: list[float] = field(default_factory=list)
+    n_transits_observed: int = 0
+    n_transits_detected: int = 0
+    v_shape_ratio: float | None = None
+    jackknife_max_shift: float | None = None
+    transit_snr: float | None = None
+    duration_period_ratio: float | None = None
+    split_depth_ratio: float | None = None
+    centroid_shift_px: float | None = None
+    neighbor_count_gaia: int | None = None
+    odd_even_sigma: float | None = None
+    red_noise_snr: float | None = None
+    dilution_frac_gaia: float | None = None
+    vetting_score: int | None = None
+    vetting_disposition: str | None = None
+    elapsed_sec: float | None = None
+    include_tpf_used: bool = False
+    gaia_status: str | None = None
+    n_sectors_available: int | None = None
+
+def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
+    if (
+        periods.ndim != 1
+        or power_grid.ndim != 1
+        or periods.size == 0
+        or periods.size != power_grid.size
+        or not np.isfinite(target_p)
+        or not np.isfinite(max_pow)
+        or max_pow <= 0
+    ):
+        return None
+    if target_p < periods[0] or target_p > periods[-1]:
+        return None
+    idx = int(np.argmin(np.abs(periods - target_p)))
+    if abs(periods[idx] - target_p) < 0.05:
+        power = float(power_grid[idx])
+        return power / max_pow if np.isfinite(power) else None
+    return 0.0
+
+
+def _format_sector_label(sectors: object) -> str | None:
+    if sectors is None:
+        return None
+
+    labels: list[str] = []
+    for sector in np.asarray(sectors).reshape(-1):
+        if sector is None or (isinstance(sector, (float, np.floating)) and not np.isfinite(sector)):
+            continue
+        label = str(sector)
+        if label not in labels:
+            labels.append(label)
+
+    return f"Sector {', '.join(labels)}" if labels else None
+
+
+def _first_sector(sectors: object) -> int | None:
+    if sectors is None:
+        return None
+
+    for sector in np.asarray(sectors).reshape(-1):
+        try:
+            sector_number = float(sector)
+        except (TypeError, ValueError):
+            continue
+        if np.isfinite(sector_number) and sector_number.is_integer():
+            return int(sector_number)
+    return None
+
+_GAIA_CACHE: dict[tuple[float, float, float, float], tuple[int | None, float | None, str | None]] = {}
+
+def _run_gaia_query(gaia, adql: str):
+    try:
+        return gaia.launch_job_async(adql).get_results()
+    except Exception:
+        return gaia.launch_job(adql).get_results()
+
+def _query_gaia_neighbors(
+    ra_deg: float,
+    dec_deg: float,
+    radius_arcsec: float = 60.0,
+    delta_mag_max: float = 5.0,
+) -> tuple[int | None, float | None, str | None]:
+    """Query Gaia DR3 cone search for neighbors & estimate aperture dilution."""
+    try:
+        from astropy.coordinates import SkyCoord
+        from astroquery.gaia import Gaia
+    except ImportError as exc:
+        return None, None, f"Gaia crowding diagnostics unavailable: {exc}"
+
+    try:
+        coord = SkyCoord(ra=ra_deg, dec=dec_deg, unit="deg", frame="icrs")
+        Gaia.ROW_LIMIT = 200
+        adql = (
+            f"SELECT TOP 200 source_id, ra, dec, phot_g_mean_mag "
+            f"FROM gaiadr3.gaia_source "
+            f"WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {ra_deg}, {dec_deg}, {radius_arcsec / 3600.0})) = 1 "
+            f"AND phot_g_mean_mag IS NOT NULL"
+        )
+        cache_key = (ra_deg, dec_deg, radius_arcsec, delta_mag_max)
+        if cache_key in _GAIA_CACHE:
+            return _GAIA_CACHE[cache_key]
+        tbl = _run_gaia_query(Gaia, adql)
+        if tbl is None or len(tbl) == 0:
+            return 0, 0.0, None
+
+        nbr_coords = SkyCoord(ra=tbl["ra"], dec=tbl["dec"], frame="icrs")
+        seps = np.asarray(coord.separation(nbr_coords).arcsec, dtype=float)
+        mags = np.asarray(tbl["phot_g_mean_mag"], dtype=float)
+        valid = np.isfinite(seps) & np.isfinite(mags)
+        seps = seps[valid]
+        mags = mags[valid]
+        if seps.size == 0:
+            return None, None, "Gaia returned no neighbors with valid positions and magnitudes."
+
+        target_candidates = np.flatnonzero(seps <= 5.0)
+        if target_candidates.size == 0:
+            return None, None, "Could not match the target to a Gaia source within 5 arcsec."
+        target_idx = int(target_candidates[np.argmin(seps[target_candidates])])
+        target_mag = float(mags[target_idx])
+
+        mask_nbr = (
+            (seps > 1.0)
+            & (seps <= radius_arcsec)
+            & ((mags - target_mag) <= delta_mag_max)
+        )
+        n_nbr = int(np.count_nonzero(mask_nbr))
+
+        # Gaussian PSF (sigma ~ 21" TESS pixel scale) flux-ratio dilution estimate
+        sigma_psf = 21.0
+        nbr_seps = seps[mask_nbr]
+        nbr_mags = mags[mask_nbr]
+        weights = np.exp(-0.5 * (nbr_seps / sigma_psf) ** 2)
+        flux_target = 10.0 ** (-0.4 * target_mag)
+        flux_nbrs = float(np.sum(weights * (10.0 ** (-0.4 * nbr_mags))))
+        denom = flux_target + flux_nbrs
+        dilution = float(flux_nbrs / denom) if denom > 0 else 0.0
+        result = (n_nbr, dilution, None)
+        _GAIA_CACHE[cache_key] = result
+        return result
+    except Exception as exc:
+        return None, None, f"Gaia DR3 crowding query failed: {exc}"
+
+
+def compute_tpf_diagnostics(
+    target: str,
+    period: float,
+    t0: float,
+    duration: float,
+    sector: object = None,
+) -> TPFDiagnostics:
+    result: TPFDiagnostics = {
+        "centroid_shift_px": None,
+        "neighbor_count_gaia": None,
+        "dilution_frac_gaia": None,
+        "warnings": [],
+        "tpf_used": False,
+        "gaia_status": "not_checked",
+    }
+
+    try:
+        search_result = lk.search_targetpixelfile(
+            target,
+            mission="TESS",
+            author="SPOC",
+            sector=sector,
+            limit=1,
+        )
+        if len(search_result) == 0:
+            result["warnings"].append("No TESS SPOC target pixel file found for centroid diagnostics.")
+            return result
+
+        tpf = search_result[0].download()
+        if tpf is None:
+            result["warnings"].append("Unable to download a TESS SPOC target pixel file for centroid diagnostics.")
+            return result
+        result["tpf_used"] = True
+    except Exception as exc:
+        result["warnings"].append(f"TPF centroid diagnostics failed: {exc}")
+        return result
+
+    try:
+        tpf_time = np.asarray(tpf.time.value, dtype=float)
+        centroid_cols, centroid_rows = tpf.estimate_centroids(aperture_mask="pipeline")
+        cols = np.asarray(centroid_cols.value, dtype=float)
+        rows = np.asarray(centroid_rows.value, dtype=float)
+        valid = np.isfinite(tpf_time) & np.isfinite(cols) & np.isfinite(rows)
+        phase = (tpf_time - t0 + 0.5 * period) % period - 0.5 * period
+        in_transit = valid & (np.abs(phase) <= 0.5 * duration)
+        out_of_transit = valid & ~in_transit
+        if np.count_nonzero(in_transit) < 2 or np.count_nonzero(out_of_transit) < 2:
+            result["warnings"].append(
+                "Not enough valid in-transit and out-of-transit TPF cadences for centroid diagnostics."
+            )
+        else:
+            delta_col = float(np.median(cols[in_transit]) - np.median(cols[out_of_transit]))
+            delta_row = float(np.median(rows[in_transit]) - np.median(rows[out_of_transit]))
+            result["centroid_shift_px"] = float(np.hypot(delta_col, delta_row))
+    except Exception as exc:
+        result["warnings"].append(f"TPF centroid calculation failed: {exc}")
+
+    try:
+        ra_deg = float(tpf.ra)
+        dec_deg = float(tpf.dec)
+        if np.isfinite(ra_deg) and np.isfinite(dec_deg):
+            n_nbr, dilution, warning = _query_gaia_neighbors(ra_deg, dec_deg)
+            result["neighbor_count_gaia"] = n_nbr
+            result["dilution_frac_gaia"] = dilution
+            result["gaia_status"] = (
+                "available"
+                if n_nbr is not None and dilution is not None and warning is None
+                else "unavailable"
+            )
+            if warning is not None:
+                result["warnings"].append(warning)
+        else:
+            result["gaia_status"] = "unavailable"
+            result["warnings"].append("TPF coordinates are invalid; Gaia crowding diagnostics were skipped.")
+    except Exception as exc:
+        result["gaia_status"] = "unavailable"
+        result["warnings"].append(f"Gaia crowding diagnostics failed: {exc}")
+
+    return result
+
+def compute_vetting_diagnostics(
+    time: np.ndarray,
+    flux: np.ndarray,
+    period: float,
+    t0: float,
+    duration: float,
+    period_min: float,
+    period_max: float,
+    sectors: object = None,
+) -> VettingDiagnostics:
+    times = np.asarray(time, dtype=float)
+    fluxes = np.asarray(flux, dtype=float)
+    if times.ndim != 1 or fluxes.ndim != 1 or times.size != fluxes.size:
+        raise ValueError("time and flux must be one-dimensional arrays of equal length.")
+
+    finite = np.isfinite(times) & np.isfinite(fluxes)
+    times = times[finite]
+    fluxes = fluxes[finite]
+
+    diagnostics: VettingDiagnostics = {
+        "odd_even_ratio": None,
+        "secondary_depth_ratio": None,
+        "boundary_hit": False,
+        "sector_label": _format_sector_label(sectors),
+        "n_cadences": int(times.size),
+        "n_transits_observed": 0,
+        "n_transits_detected": 0,
+        "v_shape_ratio": None,
+        "jackknife_max_shift": None,
+        "transit_snr": None,
+        "duration_period_ratio": None,
+        "split_depth_ratio": None,
+        "centroid_shift_px": None,
+        "neighbor_count_gaia": None,
+        "odd_even_sigma": None,
+        "red_noise_snr": None,
+        "dilution_frac_gaia": None,
+    }
+
+    search_span = period_max - period_min
+    if (
+        np.isfinite(period)
+        and np.isfinite(period_min)
+        and np.isfinite(period_max)
+        and search_span > 0
+    ):
+        edge_tolerance = 0.05 * search_span
+        diagnostics["boundary_hit"] = (
+            abs(period - period_min) <= edge_tolerance
+            or abs(period_max - period) <= edge_tolerance
+        )
+
+    if (
+        times.size == 0
+        or not np.all(np.isfinite([period, t0, duration]))
+        or period <= 0
+        or duration <= 0
+        or duration >= period
+    ):
+        
+        
+        return diagnostics
+
+    phase = (times - t0 + 0.5 * period) % period - 0.5 * period
+    half_duration = 0.5 * duration
+    primary_mask = np.abs(phase) <= half_duration
+    secondary_mask = np.abs(np.abs(phase) - 0.5 * period) <= half_duration
+    baseline_mask = ~(primary_mask | secondary_mask)
+    if np.count_nonzero(primary_mask) < 2 or not np.any(baseline_mask):
+        return diagnostics
+
+    baseline_flux = float(np.median(fluxes[baseline_mask]))
+    primary_depth = baseline_flux - float(np.median(fluxes[primary_mask]))
+    if not np.isfinite(primary_depth) or primary_depth <= 0:
+        return diagnostics
+
+    if np.count_nonzero(secondary_mask) >= 2:
+        secondary_depth = baseline_flux - float(np.median(fluxes[secondary_mask]))
+        if np.isfinite(secondary_depth) and secondary_depth > 0:
+            diagnostics["secondary_depth_ratio"] = secondary_depth / primary_depth
+
+    transit_epochs = np.rint((times[primary_mask] - t0) / period).astype(np.int64)
+    transit_fluxes = fluxes[primary_mask]
+    epoch_depths: dict[int, float] = {}
+    for epoch in np.unique(transit_epochs):
+        epoch_flux = transit_fluxes[transit_epochs == epoch]
+        if epoch_flux.size >= 2:
+            epoch_depths[int(epoch)] = baseline_flux - float(np.median(epoch_flux))
+
+    diagnostics["n_transits_observed"] = len(epoch_depths)
+    diagnostics["n_transits_detected"] = sum(
+        1 for depth_value in epoch_depths.values() if depth_value >= 0.35 * primary_depth
+    )
+
+    core_mask = np.abs(phase) <= 0.25 * duration
+    if np.count_nonzero(core_mask) >= 2:
+        core_depth = baseline_flux - float(np.median(fluxes[core_mask]))
+        if np.isfinite(core_depth) and core_depth > 0:
+            diagnostics["v_shape_ratio"] = core_depth / primary_depth
+
+    odd_depths = [depth for epoch, depth in epoch_depths.items() if epoch % 2]
+    even_depths = [depth for epoch, depth in epoch_depths.items() if epoch % 2 == 0]
+    if len(odd_depths) >= 2 and len(even_depths) >= 2:
+        odd_depth = float(np.median(odd_depths))
+        even_depth = float(np.median(even_depths))
+        if odd_depth > 0 and even_depth > 0:
+            diagnostics["odd_even_ratio"] = odd_depth / even_depth
+        odd_mad = 1.4826 * float(np.median(np.abs(np.asarray(odd_depths) - odd_depth)))
+        even_mad = 1.4826 * float(np.median(np.abs(np.asarray(even_depths) - even_depth)))
+        denom_oe = float(np.hypot(odd_mad / np.sqrt(len(odd_depths)), even_mad / np.sqrt(len(even_depths))))
+        if denom_oe > 0 and np.isfinite(denom_oe):
+            diagnostics["odd_even_sigma"] = abs(odd_depth - even_depth) / denom_oe
+
+
+    # Batch 2a: Jackknife / leave-one-out epoch depth stability
+    if len(epoch_depths) >= 3:
+        epochs = list(epoch_depths.keys())
+        full_med = float(np.median(list(epoch_depths.values())))
+        if full_med > 0:
+            shifts = [
+                abs(float(np.median([epoch_depths[e] for e in epochs if e != drop])) - full_med) / full_med
+                for drop in epochs
+            ]
+            diagnostics["jackknife_max_shift"] = float(max(shifts))
+
+    # Batch 2b: Transit SNR (depth relative to baseline scatter * sqrt(N_in))
+    baseline_fluxes = fluxes[baseline_mask]
+    if baseline_fluxes.size >= 10:
+        n_in = int(np.count_nonzero(primary_mask))
+        mad = float(np.median(np.abs(baseline_fluxes - baseline_flux)))
+        sigma = 1.4826 * mad
+        if sigma > 0 and np.isfinite(sigma):
+            diagnostics["transit_snr"] = float((primary_depth / sigma) * np.sqrt(n_in))
+        dt = float(np.median(np.diff(np.sort(times))))
+        per_dur = max(1.0, duration / dt) if dt > 0 and np.isfinite(dt) else 1.0
+        block_n = max(1, int(round(per_dur)))
+        n_blocks = baseline_fluxes.size // block_n
+        if n_blocks >= 4:
+            blocks = baseline_fluxes[: n_blocks * block_n].reshape(n_blocks, block_n).mean(axis=1)
+            sigma_red = 1.4826 * float(np.median(np.abs(blocks - np.median(blocks))))
+            if sigma_red > 0 and np.isfinite(sigma_red):
+                n_ep = max(1.0, float(diagnostics["n_transits_observed"]) or (n_in / per_dur))
+                diagnostics["red_noise_snr"] = float((primary_depth / sigma_red) * np.sqrt(n_ep))
+
+    # Batch 3a: Duration-to-period ratio
+    if period > 0 and duration > 0 and np.isfinite(period) and np.isfinite(duration):
+        diagnostics["duration_period_ratio"] = float(duration / period)
+
+    # Batch 3b: First-half vs second-half epoch depth stability
+    if len(epoch_depths) >= 4:
+        sorted_epochs = sorted(epoch_depths.keys())
+        mid = len(sorted_epochs) // 2
+        first_half = float(np.median([epoch_depths[e] for e in sorted_epochs[:mid]]))
+        second_half = float(np.median([epoch_depths[e] for e in sorted_epochs[mid:]]))
+        if first_half > 0 and second_half > 0:
+            diagnostics["split_depth_ratio"] = float(first_half / second_half)
+
+    return diagnostics
+
+def compute_vetting_summary(
+    *,
+    transit_snr: float | None,
+    red_noise_snr: float | None,
+    jackknife_max_shift: float | None,
+    n_transits_observed: int,
+    n_transits_detected: int,
+    v_shape_ratio: float | None,
+    odd_even_ratio: float | None,
+    odd_even_sigma: float | None,
+    secondary_depth_ratio: float | None,
+    half_period_ratio: float | None,
+    double_period_ratio: float | None,
+    boundary_hit: bool,
+    centroid_shift_px: float | None,
+    dilution_frac_gaia: float | None,
+) -> tuple[int, str]:
+    score = 100
+    hard_flags = 0
+
+    if transit_snr is not None:
+        if transit_snr < 7.0:
+            score -= 30
+            hard_flags += 1
+        elif transit_snr < 10.0:
+            score -= 12
+
+    if transit_snr is not None and red_noise_snr is not None and transit_snr >= 7.0 and red_noise_snr < 5.0:
+        score -= 18
+
+    if n_transits_observed >= 2 and n_transits_detected <= 1:
+        score -= 35
+        hard_flags += 1
+
+    if jackknife_max_shift is not None and jackknife_max_shift >= 0.35:
+        score -= 20
+
+    if v_shape_ratio is not None and v_shape_ratio >= 1.25:
+        score -= 15
+
+    if odd_even_ratio is not None and (odd_even_ratio < 0.70 or odd_even_ratio > 1.40):
+        score -= 25
+        hard_flags += 1
+    elif odd_even_ratio is not None and odd_even_sigma is not None and odd_even_sigma >= 3.0 and (
+        odd_even_ratio < 0.85 or odd_even_ratio > 1.18
+    ):
+        score -= 10
+
+    if secondary_depth_ratio is not None and secondary_depth_ratio >= 0.35:
+        score -= 20
+        if secondary_depth_ratio >= 0.75:
+            hard_flags += 1
+
+    if (half_period_ratio is not None and half_period_ratio >= 0.50) or (
+        double_period_ratio is not None and double_period_ratio >= 0.50
+    ):
+        score -= 15
+
+    if boundary_hit:
+        score -= 10
+
+    if centroid_shift_px is not None and centroid_shift_px >= 0.25:
+        score -= 25
+        hard_flags += 1
+
+    if dilution_frac_gaia is not None and dilution_frac_gaia >= 0.20:
+        score -= 12
+
+    score = max(0, min(100, score))
+    if hard_flags >= 1 or score < 55:
+        disposition = "FLAG"
+    elif score < 80:
+        disposition = "REVIEW"
+    else:
+        disposition = "PASS"
+    return score, disposition
+
+def analyze_target(
+    target: str,
+    period_min: float = 1.0,
+    period_max: float = 10.0,
+    num_periods: int = 5000,
+    window_length: int = 401,
+    mask_scale: float = 0.75,
+    bin_size: float = 0.01,
+    include_tpf: bool = True,
+) -> TransitResult:
+    import time
+    t_start = time.perf_counter()
+    if not target.strip():
+        raise ValueError("Target must not be empty.")
+    if (
+        not np.isfinite(period_min)
+        or not np.isfinite(period_max)
+        or period_min <= 0
+        or period_max <= period_min
+    ):
+        raise ValueError("Period bounds must be finite, positive, and increasing.")
+    if (
+        isinstance(num_periods, bool)
+        or not isinstance(num_periods, (int, np.integer))
+        or num_periods < 2
+    ):
+        raise ValueError("num_periods must be an integer of at least 2.")
+    if (
+        isinstance(window_length, bool)
+        or not isinstance(window_length, (int, np.integer))
+        or window_length < 1
+        or window_length % 2 == 0
+    ):
+        raise ValueError("window_length must be a positive odd integer.")
+    if not np.isfinite(mask_scale) or mask_scale <= 0:
+        raise ValueError("mask_scale must be finite and positive.")
+    if not np.isfinite(bin_size) or bin_size <= 0:
+        raise ValueError("bin_size must be finite and positive.")
+
+    search_result = lk.search_lightcurve(target, mission="TESS", author="SPOC")
+    n_sectors_available = int(len(search_result))
+    if len(search_result) == 0:
+        raise ValueError(f"No TESS SPOC light curve found for '{target}'.")
+
+    downloaded_lc = search_result[0].download()
+    if downloaded_lc is None:
+        raise ValueError(f"Unable to download a TESS SPOC light curve for '{target}'.")
+    finite_lc = downloaded_lc.remove_nans()
+    if len(finite_lc) < 3:
+        raise ValueError(f"Not enough valid cadences in the TESS light curve for '{target}'.")
+    raw_lc = finite_lc.normalize()
+    raw_time = np.asarray(raw_lc.time.value, dtype=float)
+    raw_flux = np.asarray(raw_lc.flux.value, dtype=float)
+    if not np.all(np.isfinite(raw_time)) or not np.all(np.isfinite(raw_flux)):
+        raise ValueError(f"TESS light curve for '{target}' contains invalid normalized data.")
+
+    # Pass 1: coarse detrend + initial BLS scan
+    coarse_lc = raw_lc.flatten(window_length=window_length).remove_outliers(sigma_upper=5, sigma_lower=50)
+    if len(coarse_lc) < 3:
+        raise ValueError(f"Not enough cadences remain to search for transits in '{target}'.")
+    periods = np.linspace(period_min, period_max, num_periods)
+    bls_1 = coarse_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
+
+    p1 = float(bls_1.period_at_max_power.value)
+    t0_1 = float(bls_1.transit_time_at_max_power.value)
+    dur_1 = float(bls_1.duration_at_max_power.value)
+    if not np.all(np.isfinite([p1, t0_1, dur_1])) or p1 <= 0 or dur_1 <= 0:
+        raise ValueError(f"Initial BLS pass did not produce a valid transit solution for '{target}'.")
+
+    # Pass 2: transit-masked flattening using plain NumPy (avoids astropy masked-array bug)
+    phase_dist = np.abs((raw_time - t0_1 + 0.5 * p1) % p1 - 0.5 * p1)
+    transit_mask = phase_dist < (mask_scale * dur_1)
+    clean_lc = raw_lc.flatten(window_length=window_length, mask=transit_mask).remove_outliers(
+        sigma_upper=5, sigma_lower=50
+    )
+    if len(clean_lc) < 3:
+        raise ValueError(f"Not enough cadences remain after transit masking for '{target}'.")
+
+    bls_2 = clean_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
+    p2 = float(bls_2.period_at_max_power.value)
+    t0_2 = float(bls_2.transit_time_at_max_power.value)
+    dur_2 = float(bls_2.duration_at_max_power.value)
+    depth = float(bls_2.depth_at_max_power.value)
+    if not np.all(np.isfinite([p2, t0_2, dur_2, depth])) or p2 <= 0 or dur_2 <= 0:
+        raise ValueError(f"BLS did not produce a valid transit solution for '{target}'.")
+    radius_ratio = float(np.sqrt(max(depth, 0.0)))
+
+    power_grid = np.asarray(bls_2.power.value, dtype=float)
+    finite_power = power_grid[np.isfinite(power_grid)]
+    if finite_power.size == 0:
+        raise ValueError(f"BLS produced no finite periodogram power for '{target}'.")
+    max_pow = float(np.max(finite_power))
+
+    half_ratio = _ratio_near(periods, power_grid, max_pow, p2 / 2.0)
+    double_ratio = _ratio_near(periods, power_grid, max_pow, p2 * 2.0)
+
+    warnings: list[str] = []
+    clean_time_arr = np.asarray(clean_lc.time.value, dtype=float)
+    clean_flux_arr = np.asarray(clean_lc.flux.value, dtype=float)
+    first_sector_if_any = _first_sector(getattr(clean_lc, "sector", None))
+
+    diagnostics = compute_vetting_diagnostics(
+        time=clean_time_arr,
+        flux=clean_flux_arr,
+        period=float(p2),
+        t0=float(t0_2),
+        duration=float(dur_2),
+        period_min=float(period_min),
+        period_max=float(period_max),
+        sectors=first_sector_if_any,
+    )
+
+    tpf_diag: TPFDiagnostics = {
+        "centroid_shift_px": None,
+        "neighbor_count_gaia": None,
+        "dilution_frac_gaia": None,
+        "warnings": [],
+        "tpf_used": False,
+        "gaia_status": "not_requested",
+    }
+    tpf_diag: TPFDiagnostics = {
+        "centroid_shift_px": None,
+        "neighbor_count_gaia": None,
+        "dilution_frac_gaia": None,
+        "warnings": [],
+        "tpf_used": False,
+        "gaia_status": "not_requested",
+    }
+    gaia_status: str | None = "skipped_no_tpf"
+    
+    if include_tpf:
+        tpf_diag = compute_tpf_diagnostics(
+            target=target,
+            period=float(p2),
+            t0=float(t0_2),
+            duration=float(dur_2),
+            sector=first_sector_if_any,
+        )
+        gaia_status = "ok" if tpf_diag["neighbor_count_gaia"] is not None else "unavailable"
+    warnings.extend(tpf_diag["warnings"])
+    shift_px = tpf_diag["centroid_shift_px"]
+    if shift_px is not None and shift_px >= 0.25:
+        warnings.append(
+            f"Centroid shift during transit ({shift_px:.2f} px) — check for blended background EB."
+        )
+
+    n_nbr = tpf_diag["neighbor_count_gaia"]
+    dil_frac = tpf_diag["dilution_frac_gaia"]
+    if n_nbr is not None and dil_frac is not None and (n_nbr >= 3 or dil_frac >= 0.20):
+        warnings.append(
+            f"Gaia DR3 crowding: {n_nbr} neighbor(s) within 60\", est. dilution {dil_frac:.0%} — verify depth on target."
+        )
+
+    n_obs = diagnostics["n_transits_observed"]
+    n_det = diagnostics["n_transits_detected"]
+    v_ratio = diagnostics["v_shape_ratio"]
+
+    if n_obs >= 2 and n_det <= 1:
+        warnings.append(
+            f"Only {n_det}/{n_obs} predicted epochs show a clear dip — likely a single glitch or artifact."
+        )
+    if v_ratio is not None and v_ratio >= 1.25:
+        warnings.append(
+            f"V-shaped transit profile ({v_ratio:.2f}x core/full depth) — check for grazing EB."
+        )
+    jk_shift = diagnostics["jackknife_max_shift"]
+    snr = diagnostics["transit_snr"]
+
+    if jk_shift is not None and jk_shift >= 0.35:
+        warnings.append(
+            f"Single-epoch leverage ({jk_shift:.0%} depth shift on leave-one-out) — check for outliers or flares."
+        )
+    if snr is not None and snr < 7.0:
+        warnings.append(
+            f"Low transit SNR ({snr:.1f}) — treat period as tentative."
+        )
+    dur_p = diagnostics["duration_period_ratio"]
+    split_ratio = diagnostics["split_depth_ratio"]
+
+    if dur_p is not None and dur_p > 0.12:
+        warnings.append(
+            f"Long duration/period ratio ({dur_p:.3f}) — check grazing, eccentricity, or blend."
+        )
+    if split_ratio is not None and (split_ratio < 0.65 or split_ratio > 1.55):
+        warnings.append(
+            f"Time-split depth drift ({split_ratio:.2f}x first/second half) — check systematics."
+        )
+
+    odd_even = diagnostics["odd_even_ratio"]
+    sec_ratio = diagnostics["secondary_depth_ratio"]
+
+    if odd_even is not None and (odd_even < 0.70 or odd_even > 1.40):
+        warnings.append(
+            f"Odd/even depth mismatch ({odd_even:.2f}x) — check for eclipsing binary or 2P alias."
+        )
+    if sec_ratio is not None and sec_ratio >= 0.35:
+        warnings.append(
+            f"Notable secondary dip near phase 0.5 ({sec_ratio:.2f}x primary) — verify EB / thermal emission."
+        )
+
+    oe_sigma = diagnostics["odd_even_sigma"]
+    if odd_even is not None and oe_sigma is not None and oe_sigma >= 3.0 and (odd_even < 0.85 or odd_even > 1.18):
+        warnings.append(f"Statistically significant odd/even offset ({oe_sigma:.1f}σ) — prioritize EB check.")
+    red_snr = diagnostics["red_noise_snr"]
+    if snr is not None and red_snr is not None and snr >= 7.0 and red_snr < 5.0:
+        warnings.append(
+            f"Red-noise SNR ({red_snr:.1f}) is much lower than white-noise SNR ({snr:.1f}) — check correlated systematics."
+        )
+
+    if (
+        sec_ratio is not None
+        and sec_ratio >= 0.75
+        and (half_ratio is None or half_ratio == 0.0)
+        and (p2 / 2.0) < period_min
+    ):
+        warnings.append(
+            f"Likely 2P alias — P/2 ({p2 / 2.0:.4f} d) sits below period_min ({period_min:g} d); re-run with a lower minimum period."
+        )
+
+
+    if (half_ratio is not None and half_ratio >= 0.50) or (double_ratio is not None and double_ratio >= 0.50):
+        warnings.append("Strong harmonic alias detected (P/2 or 2P >= 0.50x peak power) — verify transit depth & odd/even dips.")
+    if diagnostics["boundary_hit"]:
+        warnings.append("Best period is near the search-range boundary; widen [P_min, P_max] to check for aliases.")
+    if (double_ratio is None or double_ratio == 0.0) and (p2 * 2.0) > period_max:
+        warnings.append(
+            f"2P ({p2 * 2.0:.4f} d) lies outside period_max ({period_max:g} d) — re-run with a wider upper period or check odd/even depths."
+        )
+
+
+    folded = clean_lc.fold(period=p2, epoch_time=t0_2)
+    binned = folded.bin(time_bin_size=bin_size)
+
+    suggested_periods: list[float] = []
+    if (
+        sec_ratio is not None
+        and sec_ratio >= 0.75
+        and (half_ratio is None or half_ratio == 0.0)
+        and (p2 / 2.0) < period_min
+    ):
+        suggested_periods.append(round(float(p2 / 2.0), 5))
+    if (double_ratio is None or double_ratio == 0.0) and (p2 * 2.0) > period_max:
+        suggested_periods.append(round(float(p2 * 2.0), 5))
+
+    vetting_score, vetting_disposition = compute_vetting_summary(
+        transit_snr=snr,
+        red_noise_snr=diagnostics["red_noise_snr"],
+        jackknife_max_shift=jk_shift,
+        n_transits_observed=n_obs,
+        n_transits_detected=n_det,
+        v_shape_ratio=v_ratio,
+        odd_even_ratio=odd_even,
+        odd_even_sigma=diagnostics["odd_even_sigma"],
+        secondary_depth_ratio=sec_ratio,
+        half_period_ratio=half_ratio,
+        double_period_ratio=double_ratio,
+        boundary_hit=diagnostics["boundary_hit"],
+        centroid_shift_px=shift_px,
+        dilution_frac_gaia=tpf_diag["dilution_frac_gaia"],
+    )
+    elapsed_sec = round(time.perf_counter() - t_start, 2)
+    return TransitResult(
+        target=target,
+        period_days=p2,
+        t0_btjd=t0_2,
+        duration_days=dur_2,
+        depth_frac=depth,
+        radius_ratio=radius_ratio,
+        half_period_ratio=half_ratio,
+        double_period_ratio=double_ratio,
+        warnings=warnings,
+        raw_time=raw_time,
+        raw_flux=raw_flux,
+        clean_time=np.asarray(clean_lc.time.value, dtype=float),
+        clean_flux=np.asarray(clean_lc.flux.value, dtype=float),
+        period_grid=periods,
+        bls_power=power_grid,
+        folded_phase=np.asarray(folded.phase.value, dtype=float),
+        folded_flux=np.asarray(folded.flux.value, dtype=float),
+        binned_phase=np.asarray(binned.phase.value, dtype=float),
+        binned_flux=np.asarray(binned.flux.value, dtype=float),
+        odd_even_ratio=diagnostics["odd_even_ratio"],
+        secondary_depth_ratio=diagnostics["secondary_depth_ratio"],
+        boundary_hit=diagnostics["boundary_hit"],
+        sector_label=diagnostics["sector_label"],
+        n_cadences=diagnostics["n_cadences"],
+        suggested_periods=suggested_periods,
+        n_transits_observed=diagnostics["n_transits_observed"],
+        n_transits_detected=diagnostics["n_transits_detected"],
+        v_shape_ratio=diagnostics["v_shape_ratio"],
+        jackknife_max_shift=diagnostics["jackknife_max_shift"],
+        transit_snr=diagnostics["transit_snr"],
+        duration_period_ratio=diagnostics["duration_period_ratio"],
+        split_depth_ratio=diagnostics["split_depth_ratio"],
+        centroid_shift_px=tpf_diag["centroid_shift_px"],
+        neighbor_count_gaia=tpf_diag["neighbor_count_gaia"],
+        odd_even_sigma=diagnostics["odd_even_sigma"],
+        red_noise_snr=diagnostics["red_noise_snr"],
+        dilution_frac_gaia=tpf_diag["dilution_frac_gaia"],
+        vetting_score=vetting_score,
+        vetting_disposition=vetting_disposition,
+        elapsed_sec=elapsed_sec,
+        include_tpf_used=tpf_diag["tpf_used"],
+        gaia_status=tpf_diag["gaia_status"],
+        n_sectors_available=n_sectors_available,
+    )
+    

@@ -1,0 +1,1334 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exoplanet Transit Workbench</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0c0c0c;
+      --surface: #121212;
+      --surface-2: #171717;
+      --line: rgba(244, 243, 240, 0.1);
+      --line-strong: rgba(244, 243, 240, 0.24);
+      --text: #f4f3f0;
+      --muted: #a6a5a2;
+      --silver: #d6d4cf;
+      --accent: #f4f3f0;
+      --accent-ink: #0c0c0c;
+      --header-height: 48px;
+      --r-sm: 10px;
+      --r-md: 14px;
+      --r-lg: 20px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      min-height: 100vh;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      background: var(--bg);
+      overflow-x: hidden;
+    }
+
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+    /* Compact full-width top bar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      width: 100%;
+      background: linear-gradient(to bottom, rgba(12, 12, 12, 0.92), rgba(12, 12, 12, 0.55));
+      backdrop-filter: blur(8px);
+    }
+    .menubar {
+      width: 100%;
+      padding: 8px clamp(18px, 2.4vw, 36px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand { font-weight: 600; letter-spacing: -0.02em; font-size: 0.96rem; cursor: pointer; }
+    .menu-right { display: flex; align-items: center; gap: 18px; }
+    .menu-links { display: flex; align-items: center; gap: 18px; }
+
+    .nav-btn, .btn, .chip, .nav-cta {
+      font-family: inherit;
+      border-radius: var(--r-sm);
+      font-size: 0.88rem;
+      line-height: 1.2;
+      cursor: pointer;
+      transition:
+        background 0.18s ease,
+        border-color 0.18s ease,
+        color 0.18s ease,
+        box-shadow 0.18s ease,
+        transform 0.18s ease;
+    }
+        .nav-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      border: 0;
+      border-bottom: 1.5px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      color: var(--muted);
+      padding: 6px 0;
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 500;
+      line-height: 1.2;
+      cursor: pointer;
+      transition: color 0.16s ease, border-color 0.16s ease;
+    }
+        .nav-btn:hover { color: var(--text); background: transparent; }
+        .nav-btn.active { color: var(--text); background: transparent; border-bottom-color: var(--text); }
+    .nav-cta {
+      appearance: none;
+      -webkit-appearance: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 8px 16px;
+    }
+    .nav-cta:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--line-strong);
+      transform: translateY(-1px);
+    }
+    .btn {
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--text);
+      padding: 8px 16px;
+      font-weight: 500;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+    }
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.075);
+      border-color: var(--line-strong);
+      box-shadow: 0 5px 16px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      transform: translateY(-1px);
+    }
+    .btn.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border: 1px solid var(--accent);
+      font-weight: 600;
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+    }
+    .btn.primary:hover { background: #e5e3df; }
+    .btn:active, .nav-cta:active, .chip:active { transform: translateY(0); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:disabled:hover { transform: none; box-shadow: none; }
+    /* Views + Smooth Context Transition */
+    .view {
+      display: none;
+      padding-bottom: 96px;
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    .view.active {
+      display: block;
+      animation: viewFadeIn 0.24s ease forwards;
+    }
+    @keyframes viewFadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Hero-Only Starfield Background -> Fades Into Solid Dark Grey */
+    .hero {
+      position: relative;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+      margin-top: calc(-1 * var(--header-height));
+      padding: calc(72px + var(--header-height)) 28px 36px;
+      gap: 32px;
+      overflow: hidden;
+    }
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(ellipse 75% 55% at 50% 38%, rgba(255, 255, 255, 0.04), rgba(12, 12, 12, 0.42) 65%, rgba(12, 12, 12, 0.92) 100%),
+        url("/assets/bg.jpg") center / cover no-repeat;
+      filter: grayscale(1) brightness(0.78) contrast(1.05);
+      pointer-events: none;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: linear-gradient(
+        to bottom,
+        rgba(12, 12, 12, 0) 0%,
+        rgba(12, 12, 12, 0.26) 58%,
+        rgba(12, 12, 12, 0.94) 86%,
+        var(--bg) 100%
+      );
+      pointer-events: none;
+    }
+    .hero-center, .pipeline-wrap {
+      position: relative;
+      z-index: 2;
+    }
+    .hero-center {
+      max-width: 780px;
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    h1 {
+      font-size: clamp(3.1rem, 7.2vw, 5.6rem);
+      line-height: 1.02;
+      letter-spacing: -0.04em;
+      font-weight: 500;
+      color: rgba(245, 245, 244, 0.92);
+      margin-bottom: 20px;
+    }
+    h1 em {
+      font-family: Georgia, "Times New Roman", serif;
+      font-style: italic;
+      font-weight: 400;
+      color: rgba(245, 245, 244, 0.86);
+    }
+    .desc {
+      color: rgba(222, 219, 215, 0.84);
+      font-size: 1.08rem;
+      max-width: 56ch;
+      margin-bottom: 30px;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+
+    .pipeline-wrap {
+      width: 100%;
+      max-width: 1180px;
+      padding-top: 24px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: center;
+    }
+    .pipeline-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 10px 18px;
+      font-size: 0.88rem;
+      color: rgba(245, 245, 244, 0.78);
+    }
+    .sep { color: var(--muted); }
+    .output-note { font-size: 0.8rem; color: var(--muted); }
+
+    /* Landing Sections (Solid --bg) */
+    .landing-section { padding: 64px 0; border-top: 1px solid var(--line); }
+    .landing-section:first-child { padding-bottom: 24px; }
+    .landing-section + .landing-section { border-top: 0; }
+    .landing-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 22px;
+      flex-wrap: wrap;
+    }
+    .landing-head h2 { font-size: 1.65rem; letter-spacing: -0.03em; font-weight: 600; }
+    .landing-head p { color: var(--muted); font-size: 0.95rem; max-width: 50ch; }
+
+        .preview-card {
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      padding: 22px 0;
+    }
+    .preview-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .preview-box { height: 220px; position: relative; }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .info-card {
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-radius: 0;
+      padding: 20px 4px 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .step-num { font-size: 0.78rem; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+    .info-card h3 { font-size: 1.15rem; font-weight: 600; letter-spacing: -0.015em; }
+    .info-card p { color: var(--muted); font-size: 0.94rem; }
+
+    .screening-section {
+      display: grid;
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+      align-items: center;
+      gap: clamp(32px, 6vw, 84px);
+      padding: 28px 0 80px;
+      border-top: 0;
+    }
+    .screening-copy { min-width: 0; }
+    .screening-section .landing-head {
+      display: block;
+      margin-bottom: 28px;
+    }
+    .screening-section .landing-head h2 {
+      font-size: clamp(2rem, 3.5vw, 2.8rem);
+      line-height: 1.08;
+    }
+    .screening-section .landing-head p {
+      max-width: 44ch;
+      margin-top: 14px;
+    }
+    .screening-steps { display: flex; flex-direction: column; }
+    .screening-step {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr);
+      gap: 14px;
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+    }
+    .screening-step-index {
+      color: var(--muted);
+      font-size: 0.76rem;
+      letter-spacing: 0.08em;
+      padding-top: 3px;
+    }
+    .screening-step h3 { font-size: 1rem; font-weight: 600; margin-bottom: 5px; }
+    .screening-step p { color: var(--muted); font-size: 0.9rem; }
+    .screening-visual {
+      min-height: 390px;
+      padding: clamp(24px, 3.5vw, 42px);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      background:
+        linear-gradient(145deg, rgba(255, 255, 255, 0.015), transparent 58%),
+        var(--surface-2);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .visual-kicker {
+      color: var(--muted);
+      font-size: 0.72rem;
+      letter-spacing: 0.12em;
+      margin-bottom: 20px;
+    }
+    .flow-list { display: flex; flex-direction: column; }
+    .flow-step {
+      position: relative;
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr);
+      align-items: center;
+      gap: 13px;
+      min-height: 62px;
+    }
+    .flow-step:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 16px;
+      top: 44px;
+      bottom: -5px;
+      border-left: 1px solid rgba(244, 243, 240, 0.2);
+    }
+    .flow-node {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--silver);
+      font-size: 0.72rem;
+    }
+    .flow-step strong { display: block; font-size: 0.94rem; font-weight: 550; }
+    .flow-step small { display: block; color: var(--muted); font-size: 0.8rem; margin-top: 2px; }
+    .checks-heading {
+      color: var(--muted);
+      font-size: 0.72rem;
+      letter-spacing: 0.12em;
+      margin: 24px 0 12px;
+    }
+    .check-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .check-list span {
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.025);
+      color: var(--silver);
+      font-size: 0.78rem;
+    }
+    .visual-note {
+      color: var(--muted);
+      font-size: 0.8rem;
+      margin-top: 20px;
+    }
+
+    /* Analysis Workspace */
+    .page-head {
+      padding: 48px 0 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .page-head h2 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(2.2rem, 4.4vw, 3.2rem); letter-spacing: -0.03em; }
+    .page-head p { color: var(--muted); font-size: 0.98rem; }
+
+        .card {
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      padding: 24px 0;
+      margin-bottom: 28px;
+    }
+    .presets { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+    .chip {
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--muted);
+      padding: 6px 13px;
+    }
+    .chip.active, .chip:hover {
+      color: var(--text);
+      border-color: var(--line-strong);
+      background: rgba(255, 255, 255, 0.075);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr auto;
+      gap: 14px;
+      align-items: end;
+    }
+    .field { display: flex; flex-direction: column; gap: 7px; }
+    label { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
+    input {
+      height: 44px;
+      padding: 0 14px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.95rem;
+      font-family: inherit;
+    }
+    input:focus { outline: none; border-color: var(--line-strong); }
+    .btn:focus-visible, .nav-cta:focus-visible, .chip:focus-visible,
+    .nav-btn:focus-visible, input:focus-visible {
+      outline: 2px solid var(--silver);
+      outline-offset: 3px;
+    }
+    .run-btn { height: 44px; padding: 0 24px; }
+    .status-line {
+      margin-top: 12px;
+      font-size: 0.88rem;
+      color: var(--muted);
+      min-height: 20px;
+    }
+    [data-thinking-orb] { display: block; flex: none; }
+
+    /* Full-Screen Analysis Loading Overlay */
+    .loader-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background: rgba(12, 12, 12, 0.96);
+      backdrop-filter: blur(12px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .loader-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .loader-title {
+      font-size: 1.15rem;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+    .loader-sub {
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+        .banner {
+      padding: 12px 0;
+      border-radius: 0;
+      font-size: 0.92rem;
+      border: 0;
+      border-left: 2px solid var(--line-strong);
+      padding-left: 14px;
+      background: transparent;
+      color: var(--silver);
+      margin-bottom: 24px;
+    }
+    .banner.warn {
+      border-color: rgba(255, 255, 255, 0.34);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+        .metric {
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-radius: 0;
+      padding: 16px 2px 8px;
+    }
+    .metric .k { font-size: 0.8rem; color: var(--muted); margin-bottom: 8px; }
+    .metric .v { font-size: 1.72rem; font-weight: 600; letter-spacing: -0.025em; }
+
+    .plots-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+        .plot-card {
+      min-width: 0;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.018);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .plot-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      gap: 8px 12px;
+    }
+    .plot-title { font-weight: 600; font-size: 0.98rem; }
+    .legend-note { font-size: 0.82rem; color: var(--muted); }
+    .canvas-box { height: 330px; position: relative; width: 100%; min-width: 0; }
+    .canvas-box.tall { height: 270px; }
+
+    .history-section { margin-top: 36px; display: none; }
+    .history-section.visible { display: block; }
+    .history-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .history-head h3 { font-size: 1.25rem; letter-spacing: -0.02em; font-weight: 600; }
+    .history-list { display: flex; flex-direction: column; gap: 12px; }
+        .history-item {
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-radius: 0;
+      padding: 16px 2px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .history-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin-top: 5px;
+    }
+    .history-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    @media (max-width: 920px) {
+      .grid-3, .form-grid, .metrics, .plots-2 { grid-template-columns: 1fr; }
+      .screening-section { grid-template-columns: 1fr; gap: 28px; padding-top: 20px; }
+      .screening-visual { min-height: 0; }
+      .menu-right { gap: 12px; }
+      .menu-links { display: none; }
+    }
+  .metrics { scroll-margin-top: 72px; }
+  #resultsBlock { padding-top: 12px; }
+  </style>
+</head>
+<body>
+  <!-- Full-Screen Preloader / Analysis Overlay -->
+  <div id="analysisOverlay" class="loader-overlay" aria-live="polite" aria-hidden="true">
+    <canvas
+      id="pipelineOrb"
+      data-thinking-orb
+      data-orb-state="searching"
+      data-orb-size="56"
+      data-orb-speed="1"
+      data-orb-theme="dark"
+      data-orb-paused="true"
+      aria-label="Pipeline activity"
+    ></canvas>
+    <div id="overlayTitle" class="loader-title">Fetching TESS SPOC data…</div>
+    <div id="overlaySub" class="loader-sub">Querying MAST light curve</div>
+  </div>
+
+  <header>
+    <nav class="menubar">
+      <div class="brand" onclick="showView('home')">Exoplanet Transit Workbench</div>
+      <div class="menu-right">
+        <div class="menu-links">
+          <button id="nav-home" class="nav-btn active" onclick="showView('home')">Home</button>
+          <button id="nav-analysis" class="nav-btn" onclick="showView('analysis')">Analysis</button>
+        </div>
+        <button class="nav-cta" onclick="openNewAnalysis()">New Run</button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- LANDING PAGE -->
+  <div id="view-home" class="view active">
+    <section class="hero">
+      <div class="hero-center">
+        <h1>Find transits,<br/><em>screen every period.</em></h1>
+        <p class="desc">
+          Inspect NASA TESS brightness curves, isolate repeating transit-like dips,
+          and flag P/2 or 2P harmonic aliases—without treating period checks as planet confirmation.
+        </p>
+        <div class="hero-actions">
+          <button class="btn primary" onclick="runPresetFromHome('WASP-18 b', 0.5, 5.0)">Try Demo (WASP-18 b)</button>
+          <button id="homeHistoryBtn" class="btn" style="display:none;" onclick="openHistorySection()">
+            Previous Runs (<span id="homeHistCount">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div class="pipeline-wrap">
+        <div class="pipeline-row">
+          <span>TESS SPOC</span>
+          <span class="sep">→</span>
+          <span>Coarse Detrend</span>
+          <span class="sep">→</span>
+          <span>BLS Pass 1</span>
+          <span class="sep">→</span>
+          <span>Transit Mask</span>
+          <span class="sep">→</span>
+          <span>Masked Detrend + BLS Pass 2</span>
+          <span class="sep">→</span>
+          <span>P/2, 2P, Odd/Even &amp; Secondary Checks</span>
+        </div>
+        <div class="output-note">Output artifact: downloadable JSON vetting record (not a signal-processing stage)</div>
+      </div>
+    </section>
+
+    <main class="container">
+      <section class="landing-section">
+        <div class="landing-head">
+          <h2>WASP-18 b · TESS SPOC Fold</h2>
+          <p>Real TESS observations folded at the pipeline's detected period; the phase-zero tick marks the transit epoch.</p>
+        </div>
+        <div class="preview-card">
+          <div class="preview-meta">
+            <span id="previewMeta">Loading real WASP-18 b folded observations…</span>
+            <button class="btn" onclick="openNewAnalysis()">Run Real Target</button>
+          </div>
+          <div class="preview-box"><canvas id="previewCanvas"></canvas></div>
+        </div>
+      </section>
+
+      <section class="landing-section screening-section">
+        <div class="screening-copy">
+          <div class="landing-head">
+            <h2>How It Screens Signals</h2>
+            <p>Two-pass transit search followed by diagnostic checks. Candidates still need centroid and eclipsing-binary follow-up.</p>
+          </div>
+          <div class="screening-steps">
+            <article class="screening-step">
+              <span class="screening-step-index">01</span>
+              <div>
+                <h3>Detrend + BLS Pass 1</h3>
+                <p>Flatten the TESS light curve and scan the requested period range for an initial candidate.</p>
+              </div>
+            </article>
+            <article class="screening-step">
+              <span class="screening-step-index">02</span>
+              <div>
+                <h3>Mask + BLS Pass 2</h3>
+                <p>Mask the initial transit windows, refit the baseline, then rerun BLS to refine period and depth.</p>
+              </div>
+            </article>
+            <article class="screening-step">
+              <span class="screening-step-index">03</span>
+              <div>
+                <h3>Vetting diagnostics</h3>
+                <p>Compare harmonics, odd/even depths, search boundaries, and a possible secondary dip.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+        <aside class="screening-visual" aria-label="Transit analysis pipeline and vetting checks">
+          <div class="visual-kicker">ANALYSIS FLOW</div>
+          <div class="flow-list">
+            <div class="flow-step">
+              <span class="flow-node">01</span>
+              <div><strong>TESS SPOC light curve</strong><small>Observed stellar brightness over time</small></div>
+            </div>
+            <div class="flow-step">
+              <span class="flow-node">02</span>
+              <div><strong>Transit-masked refinement</strong><small>Second detrend and BLS period search</small></div>
+            </div>
+            <div class="flow-step">
+              <span class="flow-node">03</span>
+              <div><strong>Candidate transit</strong><small>Period, epoch, duration, and depth estimate</small></div>
+            </div>
+          </div>
+          <div class="checks-heading">VETTING FLAGS</div>
+          <div class="check-list">
+            <span>P/2 &amp; 2P aliases</span>
+            <span>Odd/even depths</span>
+            <span>Phase-0.5 dip</span>
+            <span>Period boundary</span>
+          </div>
+          <p class="visual-note">Screening evidence only — not a planet confirmation.</p>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <!-- ANALYSIS WORKSPACE -->
+  <div id="view-analysis" class="view">
+    <main class="container">
+      <div class="page-head">
+        <div>
+          <h2 id="analysisTitle">Analysis</h2>
+          <p id="analysisSub">Run a target below or reopen a previous analysis from this session.</p>
+        </div>
+      </div>
+
+      <div id="runnerCard" class="card">
+        <div class="presets">
+          <button class="chip active" onclick="applyPreset('WASP-18 b', 0.5, 5.0, this)">WASP-18 b</button>
+          <button class="chip" onclick="applyPreset('TIC 25155310', 1.0, 10.0, this)">WASP-126 b</button>
+          <button class="chip" onclick="applyPreset('TIC 307210830', 1.0, 10.0, this)">L 98-59</button>
+          <button class="chip" onclick="applyPreset('TIC 150428135', 2.0, 20.0, this)">TOI-700</button>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="targetInput">Planet, host star, or TIC ID</label>
+            <input id="targetInput" value="WASP-18 b" />
+          </div>
+          <div class="field">
+            <label for="pminInput">Min Period (days)</label>
+            <input id="pminInput" type="number" step="0.5" value="0.5" />
+          </div>
+          <div class="field">
+            <label for="pmaxInput">Max Period (days)</label>
+            <input id="pmaxInput" type="number" step="0.5" value="5.0" />
+          </div>
+          <button id="runBtn" class="btn primary run-btn" onclick="runAnalysis()">Analyze</button>
+        </div>
+        <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
+          <input id="tpfCheckbox" type="checkbox" style="height: auto; width: auto;" />
+          <label for="tpfCheckbox" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted);">
+            Include TPF centroid check (slower, pixel-level EB screen)
+          </label>
+        </div>
+        <div id="statusText" class="status-line" role="status" aria-live="polite"></div>
+      </div>
+
+      <div id="resultsBlock" style="display:none;">
+        <div id="verdictBanner" class="banner">No analysis loaded yet.</div>
+
+        <div class="metrics">
+          <div class="metric"><div class="k">Detected Period</div><div id="mPeriod" class="v">—</div></div>
+          <div class="metric"><div class="k">Dip Depth (ΔF/F)</div><div id="mDepth" class="v">—</div></div>
+          <div class="metric"><div class="k">Approx. Rp/R*</div><div id="mRadius" class="v">—</div></div>
+          <div class="metric"><div class="k">Harmonics (P/2 | 2P)</div><div id="mHarmonics" class="v">—</div></div>
+          <div class="metric"><div class="k">Transit SNR</div><div id="mSnr" class="v">—</div></div>
+          <div class="metric"><div class="k">Jackknife Shift</div><div id="mJackknife" class="v">—</div></div>
+        </div>
+
+        <div class="plots-2">
+          <div class="plot-card">
+            <div class="plot-head">
+              <div class="plot-title">BLS Periodogram</div>
+              <div id="periodTag" class="legend-note">Dashed line = best period</div>
+            </div>
+            <div class="canvas-box"><canvas id="blsCanvas"></canvas></div>
+          </div>
+
+          <div class="plot-card">
+            <div class="plot-head">
+              <div class="plot-title">Phase-Folded Curve</div>
+              <div class="legend-note">Dim dots = unbinned · Bright line = binned</div>
+            </div>
+            <div class="canvas-box"><canvas id="foldCanvas"></canvas></div>
+          </div>
+        </div>
+
+        <div class="plot-card">
+          <div class="plot-head">
+            <div class="plot-title">Flattened Light Curve (Transit-Masked)</div>
+            <div class="legend-note">Baseline smoothed with transits masked out</div>
+          </div>
+          <div class="canvas-box tall"><canvas id="cleanCanvas"></canvas></div>
+        </div>
+      </div>
+
+      <section id="historyAnchor" class="history-section">
+        <div class="history-head">
+          <h3>Previous Analyses (<span id="histCount">0</span>)</h3>
+          <button class="btn" onclick="clearHistory()">Clear History</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/assets/thinking-orbs.js"></script>
+  <script>
+    const STORAGE_KEY = "exoplanet_workbench_runs_v1";
+    let runs = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "[]");
+    let charts = {};
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function setOverlay(open, state = "searching", title = "", sub = "") {
+      const overlay = document.getElementById("analysisOverlay");
+      const orb = document.getElementById("pipelineOrb");
+      if (title) document.getElementById("overlayTitle").textContent = title;
+      if (sub) document.getElementById("overlaySub").textContent = sub;
+      orb.dataset.orbState = state;
+      orb.dataset.orbPaused = open ? "false" : "true";
+      overlay.classList.toggle("open", open);
+      overlay.setAttribute("aria-hidden", open ? "false" : "true");
+    }
+
+    function resetRunnerState() {
+      document.getElementById("statusText").textContent = "";
+      setOverlay(false);
+    }
+
+    function renderPreviewChart() {
+      fetch("/assets/wasp18b_fold.json")
+        .then((response) => {
+          if (!response.ok) throw new Error(`Could not load the WASP-18 b fold (${response.status}).`);
+          return response.json();
+        })
+        .then((fold) => {
+          const points = fold.phase_days.map((phase, index) => ({
+            x: Number(phase),
+            y: Number(fold.flux[index])
+          }));
+          const validPoints = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+          if (!validPoints.length) throw new Error("The WASP-18 b fold contains no usable points.");
+          document.getElementById("previewMeta").textContent =
+            `WASP-18 b · TESS SPOC · P = ${Number(fold.period_days).toFixed(5)} d · phase from transit [days]`;
+          new Chart(document.getElementById("previewCanvas").getContext("2d"), {
+            type: "line",
+            data: {
+              datasets: [{
+                label: "TESS SPOC folded flux",
+                data: validPoints,
+                borderColor: "#e7e5e4",
+                borderWidth: 1.2,
+                pointRadius: 1.8,
+                pointHoverRadius: 3,
+                showLine: false
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  callbacks: {
+                    title: (items) => `Phase: ${Number(items[0].parsed.x).toFixed(4)} d`,
+                    label: (item) => `Flux: ${Number(item.parsed.y).toFixed(6)}`
+                  }
+                }
+              },
+              scales: {
+                x: {
+                  type: "linear",
+                  title: { display: true, text: "Phase from transit [days]", color: "#dedbd7" },
+                  afterBuildTicks(axis) {
+                    if (axis.min <= 0 && axis.max >= 0 && !axis.ticks.some((tick) => tick.value === 0)) {
+                      axis.ticks.push({ value: 0 });
+                      axis.ticks.sort((first, second) => first.value - second.value);
+                    }
+                  },
+                  ticks: {
+                    autoSkip: false,
+                    color: "#b0ada9",
+                    maxTicksLimit: 9,
+                    callback: (value) => Number(value).toFixed(3)
+                  },
+                  grid: {
+                    color: (context) => context.tick.value === 0
+                      ? "rgba(255,255,255,0.45)"
+                      : "rgba(255,255,255,0.06)"
+                  }
+                },
+                y: {
+                  title: { display: true, text: "Normalized flux", color: "#dedbd7" },
+                  ticks: { color: "#b0ada9" },
+                  grid: { color: "rgba(255,255,255,0.06)" }
+                }
+              }
+            }
+          });
+        })
+        .catch((error) => {
+          document.getElementById("previewMeta").textContent = error.message;
+        });
+    }
+
+    function showView(name) {
+      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+      document.getElementById(`view-${name}`).classList.add("active");
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+      const nav = document.getElementById(`nav-${name}`);
+      if (nav) nav.classList.add("active");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (name === "analysis") renderHistory();
+    }
+
+    function openNewAnalysis() {
+      resetRunnerState();
+      showView("analysis");
+      setTimeout(() => {
+        document.getElementById("runnerCard").scrollIntoView({ behavior: "smooth", block: "start" });
+        document.getElementById("targetInput").focus();
+      }, 60);
+    }
+
+    function openHistorySection() {
+      resetRunnerState();
+      showView("analysis");
+      setTimeout(() => {
+        document.getElementById("historyAnchor").scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    }
+
+    function applyPreset(target, pmin, pmax, el) {
+      document.getElementById("targetInput").value = target;
+      document.getElementById("pminInput").value = pmin;
+      document.getElementById("pmaxInput").value = pmax;
+      document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      if (el) el.classList.add("active");
+      resetRunnerState();
+    }
+
+    function runPresetFromHome(target, pmin, pmax) {
+      applyPreset(target, pmin, pmax, null);
+      showView("analysis");
+      runAnalysis();
+    }
+
+    function destroyChart(key) {
+      if (charts[key]) {
+        charts[key].destroy();
+        delete charts[key];
+      }
+    }
+
+    function renderAnalysisCharts(data) {
+      destroyChart("bls");
+      destroyChart("fold");
+      destroyChart("clean");
+
+      const periodMarkerPlugin = {
+        id: "periodMarker",
+        afterDatasetsDraw(chart, _args, opts) {
+          const xScale = chart.scales.x;
+          const yScale = chart.scales.y;
+          let idx = -1;
+          let bestDiff = Infinity;
+          for (let i = 0; i < chart.data.labels.length; i++) {
+            const diff = Math.abs(Number(chart.data.labels[i]) - opts.period);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              idx = i;
+            }
+          }
+          if (idx === -1) return;
+          const xPos = xScale.getPixelForValue(idx);
+          const ctx = chart.ctx;
+          ctx.save();
+          ctx.beginPath();
+          ctx.setLineDash([6, 5]);
+          ctx.strokeStyle = "rgba(245, 245, 244, 0.72)";
+          ctx.lineWidth = 1.6;
+          ctx.moveTo(xPos, yScale.top);
+          ctx.lineTo(xPos, yScale.bottom);
+          ctx.stroke();
+          ctx.restore();
+        }
+      };
+
+      const baseScales = {
+        x: { ticks: { color: "#b0ada9", maxTicksLimit: 9 }, grid: { color: "rgba(255,255,255,0.06)" } },
+        y: { ticks: { color: "#b0ada9" }, grid: { color: "rgba(255,255,255,0.06)" } }
+      };
+
+      charts.bls = new Chart(document.getElementById("blsCanvas").getContext("2d"), {
+        type: "line",
+        plugins: [periodMarkerPlugin],
+        data: {
+          labels: data.periodogram.x.map(v => Number(v).toFixed(3)),
+          datasets: [{
+            label: "BLS Power",
+            data: data.periodogram.y,
+            borderColor: "#e7e5e4",
+            borderWidth: 1.35,
+            pointRadius: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false }, periodMarker: { period: data.period_days } },
+          scales: baseScales
+        }
+      });
+
+      const scatterPts = data.folded.x
+        .map((x, i) => ({ x: Number(x), y: Number(data.folded.y[i]) }))
+        .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+
+      const hasBinned = data.binned && Array.isArray(data.binned.x) && Array.isArray(data.binned.y) && data.binned.x.length > 0;
+      const binnedPts = hasBinned
+        ? data.binned.x
+            .map((x, i) => ({ x: Number(x), y: Number(data.binned.y[i]) }))
+            .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y))
+            .sort((a, b) => a.x - b.x)
+        : scatterPts;
+
+      charts.fold = new Chart(document.getElementById("foldCanvas").getContext("2d"), {
+        type: "scatter",
+        data: {
+          datasets: [
+            {
+              type: "scatter",
+              label: "Unbinned",
+              data: scatterPts,
+              pointRadius: 1.5,
+              backgroundColor: "rgba(176, 173, 169, 0.32)"
+            },
+            {
+              type: "line",
+              label: "Binned",
+              data: binnedPts,
+              borderColor: "#fafaf9",
+              borderWidth: 2,
+              pointRadius: 0,
+              tension: 0.2
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: "#dedbd7" } } },
+          scales: {
+            x: { type: "linear", ticks: { color: "#b0ada9" }, grid: { color: "rgba(255,255,255,0.06)" } },
+            y: { ticks: { color: "#b0ada9" }, grid: { color: "rgba(255,255,255,0.06)" } }
+          }
+        }
+      });
+
+      charts.clean = new Chart(document.getElementById("cleanCanvas").getContext("2d"), {
+        type: "line",
+        data: {
+          labels: data.detrended.x.map(v => Number(v).toFixed(2)),
+          datasets: [{
+            label: "Normalized Flux",
+            data: data.detrended.y,
+            borderColor: "#dedbd7",
+            borderWidth: 1.1,
+            pointRadius: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: baseScales
+        }
+      });
+    }
+
+    function loadAnalysis(run) {
+      resetRunnerState();
+      document.getElementById("resultsBlock").style.display = "block";
+      document.getElementById("analysisTitle").textContent = run.target;
+      const oe = run.odd_even_ratio == null ? "—" : `${run.odd_even_ratio.toFixed(2)}×`;
+      const sec = run.secondary_depth_ratio == null ? "—" : `${run.secondary_depth_ratio.toFixed(2)}×`;
+      const sectorPart = run.sector_label ? ` · ${run.sector_label}` : "";
+      const cadPart = run.n_cadences ? ` · ${run.n_cadences.toLocaleString()} pts` : "";
+      const oeSig = run.odd_even_sigma == null ? "" : ` (${Number(run.odd_even_sigma).toFixed(1)}σ)`;
+      const shiftPart =
+        run.centroid_shift_px == null ? "" : ` · Centroid: ${Number(run.centroid_shift_px).toFixed(2)} px`;
+      const gaiaPart =
+        run.neighbor_count_gaia == null
+          ? ""
+          : ` · Gaia DR3: ${run.neighbor_count_gaia} nbr${run.dilution_frac_gaia == null ? "" : ` (${(Number(run.dilution_frac_gaia) * 100).toFixed(0)}% dil)`}`;
+      document.getElementById("analysisSub").textContent =
+        `t0: ${run.t0_btjd.toFixed(4)} BTJD · Range: ${run.period_min}–${run.period_max} d · Odd/Even: ${oe}${oeSig} · Sec@0.5: ${sec}${sectorPart}${cadPart}${shiftPart}${gaiaPart} · Checked ${run.timestamp}`;
+      const timeTxt = run.elapsed_sec == null ? "" : ` · ${Number(run.elapsed_sec).toFixed(1)}s`;
+      document.getElementById("analysisSub").textContent += timeTxt;
+      const secAvail =
+        run.n_sectors_available && run.n_sectors_available > 1
+          ? ` (${run.n_sectors_available} SPOC sectors available)`
+          : "";
+      document.getElementById("analysisSub").textContent += secAvail;
+      const disp = run.vetting_disposition || "REVIEW";
+      const scoreTxt = run.vetting_score == null ? "" : ` · Score: ${run.vetting_score}/100 (${disp})`;
+      document.getElementById("analysisSub").textContent += scoreTxt;
+
+      document.getElementById("mPeriod").textContent = `${run.period_days.toFixed(5)} d`;
+      document.getElementById("mDepth").textContent = run.depth_frac.toFixed(6);
+      document.getElementById("mRadius").textContent = run.radius_ratio.toFixed(4);
+      const h = run.half_period_ratio == null ? "—" : run.half_period_ratio.toFixed(2);
+      const d = run.double_period_ratio == null ? "—" : run.double_period_ratio.toFixed(2);
+      const snrVal = Number.isFinite(Number(run.transit_snr)) ? Number(run.transit_snr).toFixed(1) : "—";
+      const redVal = Number.isFinite(Number(run.red_noise_snr)) ? Number(run.red_noise_snr).toFixed(1) : null;
+      document.getElementById("mSnr").textContent = redVal ? `${snrVal} / ${redVal}r` : snrVal;
+      document.getElementById("mSnr").title = redVal
+        ? `White-noise SNR ${snrVal} · Red-noise (duration-binned) SNR ${redVal}`
+        : "Transit SNR";
+      document.getElementById("mJackknife").textContent =
+        Number.isFinite(Number(run.jackknife_max_shift))
+          ? `${(Number(run.jackknife_max_shift) * 100).toFixed(1)}%`
+          : "—";
+      document.getElementById("mHarmonics").textContent = `${h} | ${d}`;
+
+      const banner = document.getElementById("verdictBanner");
+      const vetWarnings = (run.warnings || []).filter((w) => !/gaia dr3 crowding query failed/i.test(w));
+      if (vetWarnings.length) {
+        banner.className = "banner warn";
+        banner.textContent = `Alias check: ${vetWarnings.join(" · ")}`;
+      } else {
+        banner.className = "banner";
+        banner.textContent = "No P/2 or 2P alias flags in this scan; still verify odd/even depths and eclipsing-binary scenarios.";
+      }
+      if (run.warnings && run.warnings.length) {
+        banner.className = "banner warn";
+        banner.textContent = `Alias check: ${run.warnings.join(" · ")}`;
+      } else {
+        banner.className = "banner";
+        banner.textContent = "No P/2 or 2P alias flags in this scan; still verify odd/even depths and eclipsing-binary scenarios.";
+      }
+
+      const chips = Array.isArray(run.suggested_periods) ? run.suggested_periods : [];
+      const sugHtml = chips
+        .map((p) => `<button class="btn" onclick="applyPreset('${escapeHtml(run.target)}', ${Math.max(0.1, Number(p) * 0.5).toFixed(2)}, ${Math.max(Number(p) * 1.5, run.period_max).toFixed(2)}, null); runAnalysis();">Try ${Number(p).toFixed(4)} d</button>`)
+        .join(" ");
+      banner.innerHTML = `${escapeHtml(banner.textContent)}${sugHtml ? ` <span class="history-actions">${sugHtml}</span>` : ""}`;
+
+      showView("analysis");
+      renderAnalysisCharts(run);
+    }
+
+    function syncHistoryVisibility() {
+      const hasRuns = runs.length > 0;
+      document.getElementById("histCount").textContent = runs.length;
+      document.getElementById("homeHistCount").textContent = runs.length;
+      document.getElementById("homeHistoryBtn").style.display = hasRuns ? "inline-flex" : "none";
+      document.getElementById("historyAnchor").classList.toggle("visible", hasRuns);
+    }
+
+    function renderHistory() {
+      syncHistoryVisibility();
+      const box = document.getElementById("historyList");
+      if (!runs.length) {
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = runs.map((r, i) => `
+        <div class="history-item">
+          <div>
+            <div style="font-weight:600; font-size:1.05rem;">${escapeHtml(r.target)}</div>
+            <div class="history-meta">
+              <span>Period: ${r.period_days.toFixed(5)} d</span>
+              <span>Depth: ${r.depth_frac.toFixed(6)}</span>
+              <span>Rp/R*: ${r.radius_ratio.toFixed(4)}</span>
+              <span>${escapeHtml(r.timestamp)}</span>
+            </div>
+          </div>
+          <div class="history-actions">
+            <button class="btn" onclick="exportRunJson(runs[${i}])">Download JSON</button>
+            <button class="btn" onclick="exportRunMarkdown(runs[${i}])">Download MD</button>
+            <button class="btn primary" onclick="loadAnalysis(runs[${i}])">Open Analysis</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      })[character]);
+    }
+
+    function clearHistory() {
+      runs = [];
+      sessionStorage.removeItem(STORAGE_KEY);
+      renderHistory();
+    }
+
+    async function runAnalysis() {
+      const btn = document.getElementById("runBtn");
+      const status = document.getElementById("statusText");
+      const target = document.getElementById("targetInput").value.trim();
+      const pmin = parseFloat(document.getElementById("pminInput").value);
+      const pmax = parseFloat(document.getElementById("pmaxInput").value);
+      const includeTpf = document.getElementById("tpfCheckbox")?.checked || false;
+
+      btn.disabled = true;
+      status.textContent = "";
+      const startedAt = performance.now();
+
+      setOverlay(true, "searching", `Fetching TESS SPOC data for ${target}…`, "Querying MAST light curve");
+
+      const tWorking = setTimeout(() => {
+        setOverlay(true, "working", `Detrending & masking ${target}…`, "Transit-masked baseline");
+      }, 1500);
+
+      const tSolving = setTimeout(() => {
+        setOverlay(true, "solving", "Scanning BLS & P/2, 2P harmonics…", "Period vetting");
+      }, 3800);
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 120000);
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target, period_min: pmin, period_max: pmax, include_tpf: includeTpf }),
+          signal: controller.signal
+        });
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Analysis failed");
+
+        const elapsed = performance.now() - startedAt;
+        if (elapsed < 1200) {
+          setOverlay(true, "working", `Detrending & masking ${target}…`, "Transit-masked baseline");
+          await wait(300);
+          setOverlay(true, "solving", "Scanning BLS & P/2, 2P harmonics…", "Period vetting");
+          await wait(300);
+        }
+
+        const entry = {
+          ...data,
+          period_min: pmin,
+          period_max: pmax,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        };
+        runs.unshift(entry);
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
+        syncHistoryVisibility();
+
+        loadAnalysis(entry);
+      } catch (err) {
+        setOverlay(false);
+        status.textContent = `Error: ${err.message}`;
+      } finally {
+        clearTimeout(tWorking);
+        clearTimeout(tSolving);
+        clearTimeout(timeoutId);
+        setOverlay(false);
+        btn.disabled = false;
+      }
+    }
+
+    function exportRunJson(run) {
+      const blob = new Blob([JSON.stringify(run, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      const downloadUrl = URL.createObjectURL(blob);
+      a.href = downloadUrl;
+      const targetSlug = String(run.target).toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      a.download = `${targetSlug || "target"}_vetting.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    }
+
+    function exportRunMarkdown(run) {
+      const lines = [
+        `# Vetting Report: ${run.target}`,
+        `- Period: ${Number(run.period_days).toFixed(5)} d | Depth: ${Number(run.depth_frac).toFixed(6)} | Rp/R*: ${Number(run.radius_ratio).toFixed(4)}`,
+        `- SNR (white / red): ${run.transit_snr ?? "—"} / ${run.red_noise_snr ?? "—"}`,
+        `- Odd/Even: ${run.odd_even_ratio ?? "—"} (sigma=${run.odd_even_sigma ?? "—"}) | Sector: ${run.sector_label ?? "—"}`,
+        `- TPF/Gaia: include_tpf=${Boolean(run.include_tpf_used)}, centroid=${run.centroid_shift_px ?? "—"} px, neighbors=${run.neighbor_count_gaia ?? "—"}, dilution=${run.dilution_frac_gaia ?? "—"}, status=${run.gaia_status ?? "—"}`,
+        `- Score: ${run.vetting_score ?? "—"}/100 (${run.vetting_disposition ?? "—"}) | Elapsed: ${run.elapsed_sec ?? "—"}s`,
+        `- Warnings: ${(run.warnings && run.warnings.length) ? run.warnings.join("; ") : "None"}`,
+      ];
+      const blob = new Blob([lines.join("\n") + "\n"], { type: "text/markdown" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const slug = String(run.target).toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      a.href = url;
+      a.download = `${slug || "target"}_vetting.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    renderPreviewChart();
+    syncHistoryVisibility();
+  </script>
+</body>
+</html>
