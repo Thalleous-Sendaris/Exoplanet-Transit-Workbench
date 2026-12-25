@@ -1252,14 +1252,12 @@
         setOverlay(true, "solving", "Scanning BLS & P/2, 2P harmonics…", "Period vetting");
       }, 3800);
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 120000);
+      
       try {
         const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ target, period_min: pmin, period_max: pmax, include_tpf: includeTpf }),
-          signal: controller.signal
         });
 
         const data = await res.json();
