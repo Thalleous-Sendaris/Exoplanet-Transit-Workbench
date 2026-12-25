@@ -1,19 +1,32 @@
+import math
+import os
+from pathlib import Path
+
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
 from pipeline import analyze_target
+from supabase_store import get_cached_run, list_recent_runs, save_cached_run
 
 app = FastAPI(title="Exoplanet Workbench API")
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+allow_origins = (
+    ["*"]
+    if raw_origins == "*"
+    else [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allow_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-from pathlib import Path
-from fastapi.staticfiles import StaticFiles
 
 assets_dir = Path("assets")
 if assets_dir.exists():
@@ -25,30 +38,64 @@ class AnalyzeRequest(BaseModel):
     period_min: float = 1.0
     period_max: float = 10.0
     include_tpf: bool = False
+    force_refresh: bool = False
+
+
+def _clean_float(value) -> float | None:
+    fv = float(value)
+    return None if not math.isfinite(fv) else fv
+
 
 def _downsample_xy(x: np.ndarray, y: np.ndarray, max_pts: int = 900):
     if len(x) <= max_pts:
-        return [float(v) for v in x], [float(v) for v in y]
-    idx = np.linspace(0, len(x) - 1, max_pts).astype(int)
-    return [float(v) for v in x[idx]], [float(v) for v in y[idx]]
+        xs, ys = x, y
+    else:
+        idx = np.linspace(0, len(x) - 1, max_pts).astype(int)
+        xs, ys = x[idx], y[idx]
 
-from fastapi.responses import FileResponse
+    return [_clean_float(v) for v in xs], [_clean_float(v) for v in ys]
+
+
+def _sanitize_json(obj):
+    if isinstance(obj, float):
+        return None if not math.isfinite(obj) else obj
+    if isinstance(obj, (np.floating, np.integer)):
+        return _clean_float(obj) if isinstance(obj, np.floating) else int(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json(v) for v in obj]
+    return obj
+
 
 @app.get("/")
 def serve_ui():
     return FileResponse("index.html")
 
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "exoplanet-workbench"}
+
 
 @app.post("/api/analyze")
 def analyze(req: AnalyzeRequest):
     if req.period_max <= req.period_min:
         raise HTTPException(status_code=400, detail="period_max must be greater than period_min")
+
+    target_clean = req.target.strip()
+    cache_key = (
+        f"{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+    )
+
+    if not req.force_refresh:
+        cached = get_cached_run(cache_key)
+        if cached is not None:
+            return _sanitize_json(cached)
+
     try:
         res = analyze_target(
-            target=req.target.strip(),
+            target=target_clean,
             period_min=req.period_min,
             period_max=req.period_max,
             include_tpf=req.include_tpf,
@@ -60,41 +107,59 @@ def analyze(req: AnalyzeRequest):
     f_x, f_y = _downsample_xy(res.binned_phase, res.binned_flux, 500)
     c_x, c_y = _downsample_xy(res.clean_time, res.clean_flux, 900)
 
-    return {
-        "target": res.target,
-        "period_days": res.period_days,
-        "t0_btjd": res.t0_btjd,
-        "duration_days": res.duration_days,
-        "depth_frac": res.depth_frac,
-        "radius_ratio": res.radius_ratio,
-        "half_period_ratio": res.half_period_ratio,
-        "double_period_ratio": res.double_period_ratio,
-        "odd_even_ratio": res.odd_even_ratio,
-        "secondary_depth_ratio": res.secondary_depth_ratio,
-        "boundary_hit": res.boundary_hit,
-        "sector_label": res.sector_label,
-        "n_cadences": res.n_cadences,
-        "suggested_periods": res.suggested_periods,
-        "n_transits_observed": res.n_transits_observed,
-        "n_transits_detected": res.n_transits_detected,
-        "v_shape_ratio": res.v_shape_ratio,
-        "jackknife_max_shift": res.jackknife_max_shift,
-        "transit_snr": res.transit_snr,
-        "duration_period_ratio": res.duration_period_ratio,
-        "split_depth_ratio": res.split_depth_ratio,
-        "centroid_shift_px": res.centroid_shift_px,
-        "neighbor_count_gaia": res.neighbor_count_gaia,
-        "odd_even_sigma": res.odd_even_sigma,
-        "red_noise_snr": res.red_noise_snr,
-        "dilution_frac_gaia": res.dilution_frac_gaia,
-        "vetting_score": res.vetting_score,
-        "vetting_disposition": res.vetting_disposition,
-        "elapsed_sec": res.elapsed_sec,
-        "include_tpf_used": res.include_tpf_used,
-        "gaia_status": res.gaia_status,
-        "n_sectors_available": res.n_sectors_available,
-        "warnings": res.warnings,
-        "periodogram": {"x": p_x, "y": p_y},
-        "folded": {"x": f_x, "y": f_y},
-        "detrended": {"x": c_x, "y": c_y},
-    }
+    payload = _sanitize_json(
+        {
+            "target": res.target,
+            "period_days": res.period_days,
+            "t0_btjd": res.t0_btjd,
+            "duration_days": res.duration_days,
+            "depth_frac": res.depth_frac,
+            "radius_ratio": res.radius_ratio,
+            "half_period_ratio": res.half_period_ratio,
+            "double_period_ratio": res.double_period_ratio,
+            "odd_even_ratio": res.odd_even_ratio,
+            "secondary_depth_ratio": res.secondary_depth_ratio,
+            "boundary_hit": res.boundary_hit,
+            "sector_label": res.sector_label,
+            "n_cadences": res.n_cadences,
+            "suggested_periods": res.suggested_periods,
+            "n_transits_observed": res.n_transits_observed,
+            "n_transits_detected": res.n_transits_detected,
+            "v_shape_ratio": res.v_shape_ratio,
+            "jackknife_max_shift": res.jackknife_max_shift,
+            "transit_snr": res.transit_snr,
+            "duration_period_ratio": res.duration_period_ratio,
+            "split_depth_ratio": res.split_depth_ratio,
+            "centroid_shift_px": res.centroid_shift_px,
+            "neighbor_count_gaia": res.neighbor_count_gaia,
+            "odd_even_sigma": res.odd_even_sigma,
+            "red_noise_snr": res.red_noise_snr,
+            "dilution_frac_gaia": res.dilution_frac_gaia,
+            "vetting_score": res.vetting_score,
+            "vetting_disposition": res.vetting_disposition,
+            "elapsed_sec": res.elapsed_sec,
+            "include_tpf_used": res.include_tpf_used,
+            "gaia_status": res.gaia_status,
+            "n_sectors_available": res.n_sectors_available,
+            "warnings": res.warnings,
+            "periodogram": {"x": p_x, "y": p_y},
+            "folded": {"x": f_x, "y": f_y},
+            "detrended": {"x": c_x, "y": c_y},
+            "cached": False,
+        }
+    )
+
+    save_cached_run(
+        cache_key=cache_key,
+        target=res.target,
+        period_min=req.period_min,
+        period_max=req.period_max,
+        include_tpf=req.include_tpf,
+        payload=payload,
+    )
+    return payload
+
+
+@app.get("/api/runs")
+def recent_runs(limit: int = 20):
+    return {"runs": list_recent_runs(min(max(limit, 1), 50))}
