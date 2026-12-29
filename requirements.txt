@@ -9,3 +9,6 @@ requests
 oktopus
 astroquery
 astropy
+
+batman-package
+scipy

@@ -82,6 +82,7 @@ class TransitResult:
     period_measured: bool = True
     transits: list = field(default_factory=list)
     checks: list = field(default_factory=list)
+    model_fit: dict | None = None
 
 def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
     if (
@@ -187,6 +188,37 @@ def _transit_table(time, flux, period, t0, duration):
     return rows
 
 
+def _fit_transit(time, flux, period, t0, duration, depth):
+    """Fit a limb-darkened (Mandel-Agol) model. Limb darkening is fixed, orbit circular."""
+    import batman
+    from scipy.optimize import curve_fit
+
+    phase = (time - t0 + 0.5 * period) % period - 0.5 * period
+    keep = np.abs(phase) < 2.5 * duration
+    x, y = phase[keep], flux[keep]
+
+    def model(x, rp, b, a, dt, base):
+        m = batman.TransitParams()
+        m.t0, m.per, m.rp, m.a = dt, period, rp, a
+        m.inc = np.degrees(np.arccos(min(b / a, 1.0)))
+        m.ecc, m.w, m.u, m.limb_dark = 0.0, 90.0, [0.2, 0.3], "quadratic"
+        return base * batman.TransitModel(m, x, supersample_factor=3, exp_time=2 / 1440).light_curve(m)
+
+    rp0 = float(np.sqrt(max(depth, 1e-6)))
+    a0 = float(np.clip(period / (np.pi * duration), 3, 400))
+    sigma = 1.4826 * float(np.median(np.abs(y - np.median(y))))
+    try:
+        best, cov = curve_fit(
+            model, x, y, p0=[rp0, 0.5, a0, 0.0, 1.0], sigma=np.full(y.size, sigma),
+            bounds=([0.005, 0, 2, -duration, 0.99], [0.3, 1.2, 500, duration, 1.01]),
+        )
+    except Exception:
+        return None
+    err = np.sqrt(np.abs(np.diag(cov)))
+    return {"rp": float(best[0]), "rp_err": float(err[0]), "b": float(best[1]), "b_err": float(err[1]),
+            "a_rs": float(best[2]), "a_rs_err": float(err[2])}
+
+
 def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
     """Each check is passed, failed, inconclusive or not evaluated."""
     def check(name, status):
@@ -200,7 +232,9 @@ def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
         d = np.array([r["depth"] for r in rows])
         err = np.array([r["error"] for r in rows])
         mean = np.average(d, weights=1 / err ** 2)
-        consistency = "passed" if np.max(np.abs(d - mean) / err) < 3 else "failed"
+        from scipy.stats import chi2
+        p_value = chi2.sf(np.sum(((d - mean) / err) ** 2), len(d) - 1)
+        consistency = "failed" if p_value < 0.001 else "inconclusive" if p_value < 0.05 else "passed"
     return [
         check("Repeated transits", "passed" if len(rows) >= 3 else "inconclusive" if len(rows) == 2 else "failed"),
         check("Signal to noise", verdict(snr, lambda: snr >= 7)),
@@ -906,6 +940,9 @@ def analyze_target(
     checks = _reliability(transits, snr, odd_even, diagnostics["odd_even_sigma"], sec_ratio, shift_px)
     if vetting_disposition == "PASS" and any(c["status"] != "passed" for c in checks):
         vetting_disposition = "REVIEW"
+    model_fit = None if single_transit else _fit_transit(
+        clean_time_arr, clean_flux_arr, p2, t0_2, dur_2, depth
+    )
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
         target=target,
@@ -954,5 +991,6 @@ def analyze_target(
         period_measured=not single_transit,
         transits=transits,
         checks=checks,
+        model_fit=model_fit,
     )
     

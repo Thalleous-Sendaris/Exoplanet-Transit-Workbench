@@ -1175,10 +1175,15 @@
         .join(" ");
       banner.innerHTML = `${escapeHtml(banner.textContent)}${sugHtml ? ` <span class="history-actions">${sugHtml}</span>` : ""}`;
 
+      const m = run.model_fit;
+      const fitLine = m
+        ? `Model fit: Rp/R* ${m.rp.toFixed(4)} ± ${m.rp_err.toFixed(4)} · impact b ${m.b.toFixed(2)} ± ${m.b_err.toFixed(2)} · a/R* ${m.a_rs.toFixed(1)} ± ${m.a_rs_err.toFixed(1)}`
+        : "Model fit: not available";
       const rows = (run.transits || []).map((t) =>
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
       document.getElementById("reportCard").innerHTML =
         `<strong>Reliability report</strong><div>${(run.checks || []).map((c) => `${escapeHtml(c.name)}: <b>${escapeHtml(c.status)}</b>`).join(" · ")}</div>
+         <div style="margin-top:8px;">${fitLine}</div>
          <table style="width:100%; margin-top:10px; text-align:left;"><tr><th>Mid-time (BTJD)</th><th>Depth (ppm)</th><th>Points</th></tr>${rows}</table>`;
 
       showView("analysis");

@@ -93,7 +93,7 @@ def analyze(req: AnalyzeRequest):
 
     target_clean = req.target.strip()
     cache_key = (
-        f"v5|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+        f"v6|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
     )
 
     if not req.force_refresh:
@@ -125,6 +125,7 @@ def analyze(req: AnalyzeRequest):
             "period_measured": res.period_measured,
             "transits": res.transits,
             "checks": res.checks,
+            "model_fit": res.model_fit,
             "t0_btjd": res.t0_btjd,
             "duration_days": res.duration_days,
             "depth_frac": res.depth_frac,
