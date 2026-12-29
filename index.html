@@ -772,6 +772,10 @@
             <label for="pmaxInput">Max Period (days)</label>
             <input id="pmaxInput" type="number" step="0.5" value="5.0" />
           </div>
+          <div class="field">
+            <label for="sectorsInput">Max sectors (1–8)</label>
+            <input id="sectorsInput" type="number" min="1" max="8" step="1" value="4" />
+          </div>
           <button id="runBtn" class="btn primary run-btn" onclick="runAnalysis()">Analyze</button>
         </div>
         <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
@@ -982,6 +986,16 @@
     }
 
     function renderAnalysisCharts(data) {
+      // {x, y} points, with a break wherever the data has a gap
+      const toPoints = (series, maxGap) => {
+        const out = [];
+        series.x.forEach((x, i) => {
+          if (x === null || series.y[i] === null) return;
+          if (out.length && x - out[out.length - 1].x > maxGap) out.push({ x, y: null });
+          out.push({ x, y: series.y[i] });
+        });
+        return out;
+      };
       destroyChart("bls");
       destroyChart("fold");
       destroyChart("clean");
@@ -991,17 +1005,8 @@
         afterDatasetsDraw(chart, _args, opts) {
           const xScale = chart.scales.x;
           const yScale = chart.scales.y;
-          let idx = -1;
-          let bestDiff = Infinity;
-          for (let i = 0; i < chart.data.labels.length; i++) {
-            const diff = Math.abs(Number(chart.data.labels[i]) - opts.period);
-            if (diff < bestDiff) {
-              bestDiff = diff;
-              idx = i;
-            }
-          }
-          if (idx === -1) return;
-          const xPos = xScale.getPixelForValue(idx);
+          if (opts.period == null) return;
+          const xPos = xScale.getPixelForValue(opts.period);
           const ctx = chart.ctx;
           ctx.save();
           ctx.beginPath();
@@ -1024,10 +1029,9 @@
         type: "line",
         plugins: [periodMarkerPlugin],
         data: {
-          labels: data.periodogram.x.map(v => Number(v).toFixed(3)),
           datasets: [{
             label: "BLS Power",
-            data: data.periodogram.y,
+            data: toPoints(data.periodogram, Infinity),
             borderColor: "#e7e5e4",
             borderWidth: 1.35,
             pointRadius: 0
@@ -1036,8 +1040,8 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false }, periodMarker: { period: data.period_days } },
-          scales: baseScales
+          plugins: { legend: { display: false }, periodMarker: { period: data.period_measured === false ? null : data.period_days } },
+          scales: { ...baseScales, x: { ...baseScales.x, type: "linear" } }
         }
       });
 
@@ -1046,12 +1050,7 @@
         .filter((pt, i) => data.folded.y[i] !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y));
 
       const hasBinned = data.binned && Array.isArray(data.binned.x) && Array.isArray(data.binned.y) && data.binned.x.length > 0;
-      const binnedPts = hasBinned
-        ? data.binned.x
-            .map((x, i) => ({ x: Number(x), y: Number(data.binned.y[i]) }))
-            .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y))
-            .sort((a, b) => a.x - b.x)
-        : scatterPts;
+      const binnedPts = hasBinned ? toPoints(data.binned, 0.1) : [];
 
       charts.fold = new Chart(document.getElementById("foldCanvas").getContext("2d"), {
         type: "scatter",
@@ -1089,10 +1088,9 @@
       charts.clean = new Chart(document.getElementById("cleanCanvas").getContext("2d"), {
         type: "line",
         data: {
-          labels: data.detrended.x.map(v => Number(v).toFixed(2)),
           datasets: [{
             label: "Normalized Flux",
-            data: data.detrended.y,
+            data: toPoints(data.detrended, 0.5),
             borderColor: "#dedbd7",
             borderWidth: 1.1,
             pointRadius: 0
@@ -1102,7 +1100,7 @@
           responsive: true,
           maintainAspectRatio: false,
           plugins: { legend: { display: false } },
-          scales: baseScales
+          scales: { ...baseScales, x: { ...baseScales.x, type: "linear" } }
         }
       });
     }
@@ -1128,26 +1126,26 @@
       document.getElementById("analysisSub").textContent += timeTxt;
       const secAvail =
         run.n_sectors_available && run.n_sectors_available > 1
-          ? ` (${run.n_sectors_available} SPOC sectors available)`
+          ? ` (${run.n_sectors_available} sectors available)`
           : "";
       document.getElementById("analysisSub").textContent += secAvail;
       const disp = run.vetting_disposition || "REVIEW";
       const scoreTxt = run.vetting_score == null ? "" : ` · Score: ${run.vetting_score}/100 (${disp})`;
       document.getElementById("analysisSub").textContent += scoreTxt;
 
-      document.getElementById("mPeriod").textContent = `${run.period_days.toFixed(5)} d`;
+      document.getElementById("mPeriod").textContent = run.period_measured === false ? "Not measured" : `${run.period_days.toFixed(5)} d`;
       document.getElementById("mDepth").textContent = run.depth_frac.toFixed(6);
       document.getElementById("mRadius").textContent = run.radius_ratio.toFixed(4);
       const h = run.half_period_ratio == null ? "—" : run.half_period_ratio.toFixed(2);
       const d = run.double_period_ratio == null ? "—" : run.double_period_ratio.toFixed(2);
       const snrVal = Number.isFinite(Number(run.transit_snr)) ? Number(run.transit_snr).toFixed(1) : "—";
-      const redVal = Number.isFinite(Number(run.red_noise_snr)) ? Number(run.red_noise_snr).toFixed(1) : null;
+      const redVal = run.red_noise_snr != null ? Number(run.red_noise_snr).toFixed(1) : null;
       document.getElementById("mSnr").textContent = redVal ? `${snrVal} / ${redVal}r` : snrVal;
       document.getElementById("mSnr").title = redVal
         ? `White-noise SNR ${snrVal} · Red-noise (duration-binned) SNR ${redVal}`
         : "Transit SNR";
       document.getElementById("mJackknife").textContent =
-        Number.isFinite(Number(run.jackknife_max_shift))
+        run.jackknife_max_shift != null
           ? `${(Number(run.jackknife_max_shift) * 100).toFixed(1)}%`
           : "—";
       document.getElementById("mHarmonics").textContent = `${h} | ${d}`;
@@ -1156,7 +1154,7 @@
       const vetWarnings = (run.warnings || []).filter((w) => !/gaia dr3 crowding query failed/i.test(w));
       if (vetWarnings.length) {
         banner.className = "banner warn";
-        banner.textContent = `Alias check: ${vetWarnings.join(" · ")}`;
+        banner.textContent = `Vetting: ${vetWarnings.join(" · ")}`;
       } else {
         banner.className = "banner";
         banner.textContent = "No P/2 or 2P alias flags in this scan; still verify odd/even depths and eclipsing-binary scenarios.";
@@ -1199,7 +1197,7 @@
           <div>
             <div style="font-weight:600; font-size:1.05rem;">${escapeHtml(r.target)}</div>
             <div class="history-meta">
-              <span>Period: ${r.period_days.toFixed(5)} d</span>
+              <span>Period: ${r.period_measured === false ? "not measured" : r.period_days.toFixed(5) + " d"}</span>
               <span>Depth: ${r.depth_frac.toFixed(6)}</span>
               <span>Rp/R*: ${r.radius_ratio.toFixed(4)}</span>
               <span>${escapeHtml(r.timestamp)}</span>
@@ -1257,7 +1255,7 @@
         const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target, period_min: pmin, period_max: pmax, include_tpf: includeTpf }),
+          body: JSON.stringify({ target, period_min: pmin, period_max: pmax, include_tpf: includeTpf, max_sectors: parseInt(document.getElementById("sectorsInput").value, 10) || 4 }),
         });
 
         const data = await res.json();
@@ -1308,7 +1306,7 @@
     function exportRunMarkdown(run) {
       const lines = [
         `# Vetting Report: ${run.target}`,
-        `- Period: ${Number(run.period_days).toFixed(5)} d | Depth: ${Number(run.depth_frac).toFixed(6)} | Rp/R*: ${Number(run.radius_ratio).toFixed(4)}`,
+        `- Period: ${run.period_measured === false ? "not measured" : Number(run.period_days).toFixed(5) + " d"} | Depth: ${Number(run.depth_frac).toFixed(6)} | Rp/R*: ${Number(run.radius_ratio).toFixed(4)}`,
         `- SNR (white / red): ${run.transit_snr ?? "—"} / ${run.red_noise_snr ?? "—"}`,
         `- Odd/Even: ${run.odd_even_ratio ?? "—"} (sigma=${run.odd_even_sigma ?? "—"}) | Sector: ${run.sector_label ?? "—"}`,
         `- TPF/Gaia: include_tpf=${Boolean(run.include_tpf_used)}, centroid=${run.centroid_shift_px ?? "—"} px, neighbors=${run.neighbor_count_gaia ?? "—"}, dilution=${run.dilution_frac_gaia ?? "—"}, status=${run.gaia_status ?? "—"}`,

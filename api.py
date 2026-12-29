@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pipeline import analyze_target
 from supabase_store import get_cached_run, list_recent_runs, save_cached_run
@@ -38,6 +38,7 @@ class AnalyzeRequest(BaseModel):
     period_min: float = 1.0
     period_max: float = 10.0
     include_tpf: bool = False
+    max_sectors: int = Field(4, ge=1, le=8)
     force_refresh: bool = False
 
 
@@ -92,7 +93,7 @@ def analyze(req: AnalyzeRequest):
 
     target_clean = req.target.strip()
     cache_key = (
-        f"v3|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+        f"v4|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
     )
 
     if not req.force_refresh:
@@ -106,6 +107,7 @@ def analyze(req: AnalyzeRequest):
             period_min=req.period_min,
             period_max=req.period_max,
             include_tpf=req.include_tpf,
+            max_sectors=req.max_sectors,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -114,12 +116,13 @@ def analyze(req: AnalyzeRequest):
     ok = np.isfinite(res.binned_flux)  # empty phase bins (data gaps) are NaN
     b_x, b_y = _downsample_xy(res.binned_phase[ok], res.binned_flux[ok], 1500)
     f_x, f_y = _downsample_xy(res.folded_phase, res.folded_flux, 3000)
-    c_x, c_y = _downsample_xy(res.clean_time, res.clean_flux, 900)
+    c_x, c_y = _downsample_xy(res.clean_time, res.clean_flux, 4000)
 
     payload = _sanitize_json(
         {
             "target": res.target,
             "period_days": res.period_days,
+            "period_measured": res.period_measured,
             "t0_btjd": res.t0_btjd,
             "duration_days": res.duration_days,
             "depth_frac": res.depth_frac,

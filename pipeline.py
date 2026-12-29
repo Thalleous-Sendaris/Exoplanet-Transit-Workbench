@@ -79,6 +79,7 @@ class TransitResult:
     include_tpf_used: bool = False
     gaia_status: str | None = None
     n_sectors_available: int | None = None
+    period_measured: bool = True
 
 def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
     if (
@@ -109,6 +110,48 @@ def _uniform_errors(lc):
     out = lc.copy()
     out.flux_err = np.full(flux.size, sigma) * out.flux.unit
     return out
+
+
+def _load_sectors(target: str, max_sectors: int):
+    """Download one 2-minute SPOC product per sector, normalize each, and stitch."""
+    search = lk.search_lightcurve(target, mission="TESS", author="SPOC", exptime=120)
+    if len(search) == 0:
+        raise ValueError(f"No TESS SPOC 2-minute light curve found for '{target}'.")
+    rows: dict[int, int] = {}
+    for i, sector in enumerate(search.table["sequence_number"]):
+        rows.setdefault(int(sector), i)
+
+    times, fluxes, errors, used, warnings = [], [], [], [], []
+    for sector in sorted(rows)[:max_sectors]:
+        try:
+            lc = search[rows[sector]].download().remove_nans().normalize()
+            times.append(np.asarray(lc.time.value, dtype=float))
+            fluxes.append(np.asarray(lc.flux.value, dtype=float))
+            errors.append(np.asarray(lc.flux_err.value, dtype=float))
+            used.append(sector)
+        except Exception as exc:
+            warnings.append(f"Sector {sector} could not be loaded: {exc}")
+
+    if not used:
+        raise ValueError(f"Unable to download any TESS light curve for '{target}'.")
+    time = np.concatenate(times)
+    order = np.argsort(time)
+    stitched = lk.LightCurve(
+        time=time[order],
+        flux=np.concatenate(fluxes)[order],
+        flux_err=np.concatenate(errors)[order],
+    )
+    return stitched, used, len(rows), warnings
+
+
+def _period_grid(period_min, period_max, baseline, minimum, cap=60000):
+    """Uniform in frequency, fine enough that long baselines do not skip narrow peaks."""
+    shortest_duration = 0.05
+    needed = int(np.ceil((1 / period_min - 1 / period_max) * 2 * baseline * period_max / shortest_duration))
+    n = max(minimum, min(needed, cap))
+    periods = 1.0 / np.linspace(1 / period_min, 1 / period_max, n)
+    periods[0], periods[-1] = period_min, period_max
+    return periods, needed > cap
 
 
 def _format_sector_label(sectors: object) -> str | None:
@@ -539,6 +582,7 @@ def analyze_target(
     mask_scale: float = 0.75,
     bin_size: float = 0.01,
     include_tpf: bool = True,
+    max_sectors: int = 4,
 ) -> TransitResult:
     import time
     t_start = time.perf_counter()
@@ -569,28 +613,17 @@ def analyze_target(
     if not np.isfinite(bin_size) or bin_size <= 0:
         raise ValueError("bin_size must be finite and positive.")
 
-    search_result = lk.search_lightcurve(target, mission="TESS", author="SPOC")
-    n_sectors_available = int(len(search_result))
-    if len(search_result) == 0:
-        raise ValueError(f"No TESS SPOC light curve found for '{target}'.")
-
-    downloaded_lc = search_result[0].download()
-    if downloaded_lc is None:
-        raise ValueError(f"Unable to download a TESS SPOC light curve for '{target}'.")
-    finite_lc = downloaded_lc.remove_nans()
-    if len(finite_lc) < 3:
-        raise ValueError(f"Not enough valid cadences in the TESS light curve for '{target}'.")
-    raw_lc = finite_lc.normalize()
+    raw_lc, used_sectors, n_sectors_available, load_warnings = _load_sectors(target, max_sectors)
     raw_time = np.asarray(raw_lc.time.value, dtype=float)
     raw_flux = np.asarray(raw_lc.flux.value, dtype=float)
-    if not np.all(np.isfinite(raw_time)) or not np.all(np.isfinite(raw_flux)):
-        raise ValueError(f"TESS light curve for '{target}' contains invalid normalized data.")
 
     # Pass 1: coarse detrend + initial BLS scan
     coarse_lc = raw_lc.flatten(window_length=window_length).remove_outliers(sigma_upper=5, sigma_lower=50)
     if len(coarse_lc) < 3:
         raise ValueError(f"Not enough cadences remain to search for transits in '{target}'.")
-    periods = np.linspace(period_min, period_max, num_periods)
+    periods, grid_capped = _period_grid(
+        period_min, period_max, float(np.ptp(raw_time)), num_periods
+    )
     coarse_lc = _uniform_errors(coarse_lc)
     bls_1 = coarse_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
 
@@ -630,7 +663,9 @@ def analyze_target(
     half_ratio = _ratio_near(periods, power_grid, max_pow, p2 / 2.0)
     double_ratio = _ratio_near(periods, power_grid, max_pow, p2 * 2.0)
 
-    warnings: list[str] = []
+    warnings: list[str] = list(load_warnings)
+    if grid_capped:
+        warnings.append("Period grid was capped; narrow the period range for full resolution.")
     baseline_days = float(np.ptp(raw_time))
     if period_max > baseline_days / 2:
         warnings.append(
@@ -638,7 +673,7 @@ def analyze_target(
         )
     clean_time_arr = np.asarray(clean_lc.time.value, dtype=float)
     clean_flux_arr = np.asarray(clean_lc.flux.value, dtype=float)
-    first_sector_if_any = _first_sector(getattr(clean_lc, "sector", None))
+    first_sector_if_any = used_sectors[0]
 
     diagnostics = compute_vetting_diagnostics(
         time=clean_time_arr,
@@ -648,7 +683,7 @@ def analyze_target(
         duration=float(dur_2),
         period_min=float(period_min),
         period_max=float(period_max),
-        sectors=first_sector_if_any,
+        sectors=used_sectors,
     )
 
     tpf_diag: TPFDiagnostics = {
@@ -765,6 +800,12 @@ def analyze_target(
     binned = folded.bin(time_bin_size=bin_size)
 
     single_transit = n_obs < 2
+    if single_transit:
+        half_ratio = double_ratio = None
+        warnings = [
+            w for w in warnings
+            if not any(k in w for k in ("2P", "P/2", "harmonic", "search-range boundary"))
+        ]
     suggested_periods: list[float] = []
     if (
         sec_ratio is not None
@@ -773,7 +814,7 @@ def analyze_target(
         and (p2 / 2.0) < period_min
     ):
         suggested_periods.append(round(float(p2 / 2.0), 5))
-    if (double_ratio is None or double_ratio == 0.0) and (p2 * 2.0) > period_max:
+    if (double_ratio is None or double_ratio == 0.0) and period_max < p2 * 2.0 <= baseline_days:
         suggested_periods.append(round(float(p2 * 2.0), 5))
 
     vetting_score, vetting_disposition = compute_vetting_summary(
@@ -842,5 +883,6 @@ def analyze_target(
         include_tpf_used=tpf_diag["tpf_used"],
         gaia_status=tpf_diag["gaia_status"],
         n_sectors_available=n_sectors_available,
+        period_measured=not single_transit,
     )
     

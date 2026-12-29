@@ -99,7 +99,7 @@ if res is None:
     st.stop()
 
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Orbital Period", f"{res.period_days:.5f} d")
+m1.metric("Orbital Period", f"{res.period_days:.5f} d" if res.period_measured else "Not measured")
 m2.metric("Transit Depth", f"{res.depth_frac:.6f}")
 m3.metric("Est. Rp / R*", f"{res.radius_ratio:.4f}")
 h_txt = "—" if res.half_period_ratio is None else f"{res.half_period_ratio:.2f}"
