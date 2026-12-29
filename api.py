@@ -93,7 +93,7 @@ def analyze(req: AnalyzeRequest):
 
     target_clean = req.target.strip()
     cache_key = (
-        f"v7|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+        f"v9|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
     )
 
     if not req.force_refresh:
@@ -118,6 +118,9 @@ def analyze(req: AnalyzeRequest):
     f_x, f_y = _downsample_xy(res.folded_phase, res.folded_flux, 3000)
     c_x, c_y = _downsample_xy(res.clean_time, res.clean_flux, 4000)
 
+    r_x, r_y = _downsample_xy(res.raw_time, res.raw_flux, 4000)
+    t_x, t_y = _downsample_xy(res.raw_time, res.trend_flux, 4000)
+
     payload = _sanitize_json(
         {
             "target": res.target,
@@ -125,6 +128,8 @@ def analyze(req: AnalyzeRequest):
             "period_measured": res.period_measured,
             "transits": res.transits,
             "checks": res.checks,
+            "raw": {"x": r_x, "y": r_y},
+            "trend": {"x": t_x, "y": t_y},
             "model_fit": res.model_fit,
             "t0_btjd": res.t0_btjd,
             "duration_days": res.duration_days,

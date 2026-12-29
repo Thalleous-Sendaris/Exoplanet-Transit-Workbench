@@ -792,6 +792,15 @@
 
         <div id="reportCard" class="card" style="overflow-x:auto; margin-bottom:18px;"></div>
 
+        <div class="plot-card" style="margin-bottom:18px;">
+          <strong>Detrending check</strong> · grey = normalized data, white = removed baseline
+          <div style="height:260px;"><canvas id="trendCanvas"></canvas></div>
+        </div>
+        <div class="plot-card" style="margin-bottom:18px;">
+          <strong>Individual transits</strong> · hours from mid-transit, white = model
+          <div id="transitGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:14px; margin-top:10px;"></div>
+        </div>
+
         <div class="metrics">
           <div class="metric"><div class="k">Detected Period</div><div id="mPeriod" class="v">—</div></div>
           <div class="metric"><div class="k">Dip Depth (ΔF/F)</div><div id="mDepth" class="v">—</div></div>
@@ -1054,6 +1063,35 @@
       const hasBinned = data.binned && Array.isArray(data.binned.x) && Array.isArray(data.binned.y) && data.binned.x.length > 0;
       const binnedPts = hasBinned ? toPoints(data.binned, 0.1) : [];
 
+      Object.keys(charts).filter((k) => k === "trend" || k.startsWith("tr")).forEach(destroyChart);
+      const draw = (key, canvas, datasets, min, max) => {
+        charts[key] = new Chart(canvas.getContext("2d"), {
+          type: "scatter",
+          data: { datasets },
+          options: { responsive: true, maintainAspectRatio: false, animation: false,
+            plugins: { legend: { display: false } },
+            scales: { x: { type: "linear", min, max, ticks: { color: "#b0ada9" } }, y: { ticks: { color: "#b0ada9" } } } }
+        });
+      };
+      const dots = (pts) => ({ data: pts, pointRadius: 1.5, backgroundColor: "rgba(176,173,169,0.5)" });
+      const line = (pts) => ({ data: pts, showLine: true, pointRadius: 0, borderColor: "#fafaf9", borderWidth: 1.5 });
+      if (data.raw && data.trend) {
+        draw("trend", document.getElementById("trendCanvas"), [line(toPoints(data.trend, 0.5)), dots(toPoints(data.raw, Infinity))]);
+      }
+      const grid = document.getElementById("transitGrid");
+      grid.innerHTML = "";
+      const fit = data.model_fit && data.model_fit.constrained ? data.model_fit.curve : null;
+      (data.transits || []).forEach((t, i) => {
+        if (!t.x) return;
+        const box = document.createElement("div");
+        const change = t.baseline_ppm == null ? "—" : `${t.baseline_ppm.toFixed(0)} ppm`;
+        box.innerHTML = `<div>BTJD ${t.mid_time.toFixed(2)} · baseline change ${change}</div><div style="height:180px;"><canvas></canvas></div>`;
+        grid.appendChild(box);
+        const sets = [dots(t.x.map((x, j) => ({ x, y: t.y[j] })))];
+        if (fit) sets.unshift(line(fit.x.map((x, j) => ({ x, y: fit.y[j] }))));
+        draw(`tr${i}`, box.querySelector("canvas"), sets, Math.min(...t.x), Math.max(...t.x));
+      });
+
       charts.fold = new Chart(document.getElementById("foldCanvas").getContext("2d"), {
         type: "scatter",
         data: {
@@ -1176,9 +1214,9 @@
       banner.innerHTML = `${escapeHtml(banner.textContent)}${sugHtml ? ` <span class="history-actions">${sugHtml}</span>` : ""}`;
 
       const m = run.model_fit;
-      const fitLine = m
-        ? `Model fit: Rp/R* ${m.rp.toFixed(4)} ± ${m.rp_err.toFixed(4)} · impact b ${m.b.toFixed(2)} ± ${m.b_err.toFixed(2)} · a/R* ${m.a_rs.toFixed(1)} ± ${m.a_rs_err.toFixed(1)}`
-        : "Model fit: not available";
+      const fitLine = !m ? "Model fit: not available"
+        : !m.constrained ? "Model fit: unconstrained (the data cannot separate b from a/R*)"
+        : `Model fit: Rp/R* ${m.rp.toFixed(4)} ± ${m.rp_err.toFixed(4)} · impact b ${m.b.toFixed(2)} ± ${m.b_err.toFixed(2)} · a/R* ${m.a_rs.toFixed(1)} ± ${m.a_rs_err.toFixed(1)}${m.used_stellar_prior ? " (uses catalogue star mass and radius)" : ""}`;
       const rows = (run.transits || []).map((t) =>
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
       document.getElementById("reportCard").innerHTML =

@@ -83,6 +83,7 @@ class TransitResult:
     transits: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     model_fit: dict | None = None
+    trend_flux: np.ndarray | None = None
 
 def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
     if (
@@ -144,6 +145,10 @@ def _load_sectors(target: str, max_sectors: int):
         flux=np.concatenate(fluxes)[order],
         flux_err=np.concatenate(errors)[order],
     )
+    try:
+        stitched.meta["TICID"] = int(search.table["target_name"][0])
+    except Exception:
+        pass
     return stitched, used, len(rows), warnings
 
 
@@ -188,12 +193,28 @@ def _transit_table(time, flux, period, t0, duration):
     return rows
 
 
-def _fit_transit(time, flux, period, t0, duration, depth):
+def _stellar_a_rs(ticid, period):
+    """Expected a/R* and its error from the TESS Input Catalog mass and radius."""
+    try:
+        from astroquery.mast import Catalogs
+        row = Catalogs.query_criteria(catalog="Tic", ID=int(ticid))[0]
+        mass, radius = float(row["mass"]), float(row["rad"])
+        value = 4.2096 * mass ** (1 / 3) / radius * period ** (2 / 3)
+        rel = np.hypot(float(row["e_mass"]) / mass / 3, float(row["e_rad"]) / radius)
+        if not np.isfinite(value):
+            return None
+        return float(value), float(value * (rel if np.isfinite(rel) and rel > 0 else 0.1))
+    except Exception as exc:
+        print(f"[model fit] no stellar parameters: {exc}")
+        return None
+
+
+def _fit_transit(time, flux, period, t0, duration, depth, prior=None):
     """Fit a limb-darkened (Mandel-Agol) model. Limb darkening is fixed, orbit circular."""
     try:  # an optional extra: a missing library must not stop the whole analysis
         import setuptools  # noqa: F401  (supplies distutils on Python 3.12+)
         import batman
-        from scipy.optimize import curve_fit
+        from scipy.optimize import least_squares
     except ImportError as exc:
         print(f"[model fit] unavailable: {exc}")
         return None
@@ -212,16 +233,27 @@ def _fit_transit(time, flux, period, t0, duration, depth):
     rp0 = float(np.sqrt(max(depth, 1e-6)))
     a0 = float(np.clip(period / (np.pi * duration), 3, 400))
     sigma = 1.4826 * float(np.median(np.abs(y - np.median(y))))
+    def residuals(p):
+        r = (y - model(x, *p)) / sigma
+        return r if prior is None else np.append(r, (p[2] - prior[0]) / prior[1])
+
+    if prior is not None:
+        a0 = prior[0]
     try:
-        best, cov = curve_fit(
-            model, x, y, p0=[rp0, 0.5, a0, 0.0, 1.0], sigma=np.full(y.size, sigma),
+        fit = least_squares(
+            residuals, [rp0, 0.5, float(np.clip(a0, 3, 400)), 0.0, 1.0],
             bounds=([0.005, 0, 2, -duration, 0.99], [0.3, 1.2, 500, duration, 1.01]),
+            x_scale=[0.01, 0.1, 5, 0.01, 0.001],
         )
+        best, cov = fit.x, np.linalg.pinv(fit.jac.T @ fit.jac)
     except Exception:
         return None
     err = np.sqrt(np.abs(np.diag(cov)))
-    return {"rp": float(best[0]), "rp_err": float(err[0]), "b": float(best[1]), "b_err": float(err[1]),
-            "a_rs": float(best[2]), "a_rs_err": float(err[2])}
+    grid = np.linspace(-2.5 * duration, 2.5 * duration, 200)
+    curve = {"x": (grid * 24).tolist(), "y": model(grid, *best).tolist()}
+    return {"curve": curve, "rp": float(best[0]), "rp_err": float(err[0]), "b": float(best[1]), "b_err": float(err[1]),
+            "a_rs": float(best[2]), "a_rs_err": float(err[2]),
+            "constrained": bool(err[1] < 0.3), "used_stellar_prior": prior is not None}
 
 
 def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
@@ -946,8 +978,20 @@ def analyze_target(
     if vetting_disposition == "PASS" and any(c["status"] != "passed" for c in checks):
         vetting_disposition = "REVIEW"
     model_fit = None if single_transit else _fit_transit(
-        clean_time_arr, clean_flux_arr, p2, t0_2, dur_2, depth
+        clean_time_arr, clean_flux_arr, p2, t0_2, dur_2, depth,
+        prior=_stellar_a_rs(raw_lc.meta.get("TICID"), p2),
     )
+    trend = np.asarray(raw_lc.flatten(
+        window_length=window_length, mask=transit_mask, return_trend=True
+    )[1].flux.value, dtype=float)
+    for row in transits:
+        dt = clean_time_arr - row["mid_time"]
+        near = np.abs(dt) <= 2.5 * dur_2
+        row["x"] = (dt[near] * 24).tolist()
+        row["y"] = clean_flux_arr[near].tolist()
+        base = trend[np.abs(raw_time - row["mid_time"]) <= 2.5 * dur_2]
+        base = base[np.isfinite(base)]
+        row["baseline_ppm"] = float(np.ptp(base) * 1e6) if base.size else None
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
         target=target,
@@ -997,5 +1041,6 @@ def analyze_target(
         transits=transits,
         checks=checks,
         model_fit=model_fit,
+        trend_flux=trend,
     )
     
