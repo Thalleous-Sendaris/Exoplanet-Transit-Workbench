@@ -80,6 +80,8 @@ class TransitResult:
     gaia_status: str | None = None
     n_sectors_available: int | None = None
     period_measured: bool = True
+    transits: list = field(default_factory=list)
+    checks: list = field(default_factory=list)
 
 def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
     if (
@@ -152,6 +154,62 @@ def _period_grid(period_min, period_max, baseline, minimum, cap=60000):
     periods = 1.0 / np.linspace(1 / period_min, 1 / period_max, n)
     periods[0], periods[-1] = period_min, period_max
     return periods, needed > cap
+
+
+def _bin_for_search(lc, minutes=10):
+    """Average into short bins so the period search is faster."""
+    t = np.asarray(lc.time.value, dtype=float)
+    f = np.asarray(lc.flux.value, dtype=float)
+    _, idx = np.unique(np.floor(t * 1440 / minutes), return_inverse=True)
+    n = np.bincount(idx)
+    return lk.LightCurve(
+        time=np.bincount(idx, t) / n,
+        flux=np.bincount(idx, f) / n,
+        flux_err=np.ones(n.size),
+    )
+
+
+def _transit_table(time, flux, period, t0, duration):
+    """Depth and standard error of every observed transit."""
+    phase = (time - t0 + 0.5 * period) % period - 0.5 * period
+    inside = np.abs(phase) <= 0.5 * duration
+    out = flux[~inside]
+    base = float(np.median(out))
+    sigma = 1.4826 * float(np.median(np.abs(out - base)))
+    epochs = np.rint((time - t0) / period).astype(int)
+    rows = []
+    for e in np.unique(epochs[inside]):
+        sel = inside & (epochs == e)
+        n = int(sel.sum())
+        if n >= 2:
+            rows.append({"mid_time": float(t0 + e * period), "depth": base - float(flux[sel].mean()),
+                         "error": sigma / n ** 0.5, "points": n})
+    return rows
+
+
+def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
+    """Each check is passed, failed, inconclusive or not evaluated."""
+    def check(name, status):
+        return {"name": name, "status": status}
+
+    def verdict(value, ok):
+        return "not evaluated" if value is None else "passed" if ok() else "failed"
+
+    consistency = "not evaluated"
+    if len(rows) >= 2:
+        d = np.array([r["depth"] for r in rows])
+        err = np.array([r["error"] for r in rows])
+        mean = np.average(d, weights=1 / err ** 2)
+        consistency = "passed" if np.max(np.abs(d - mean) / err) < 3 else "failed"
+    return [
+        check("Repeated transits", "passed" if len(rows) >= 3 else "inconclusive" if len(rows) == 2 else "failed"),
+        check("Signal to noise", verdict(snr, lambda: snr >= 7)),
+        check("Depth consistency", consistency),
+        check("Odd/even", verdict(odd_even, lambda: 0.7 <= odd_even <= 1.4 and not (
+            (oe_sigma or 0) >= 3 and not 0.85 <= odd_even <= 1.18))),
+        check("Secondary eclipse", "inconclusive" if secondary is None else "passed" if secondary < 0.35 else "failed"),
+        check("Centroid", verdict(centroid, lambda: centroid < 0.25)),
+    ]
 
 
 def _format_sector_label(sectors: object) -> str | None:
@@ -625,7 +683,7 @@ def analyze_target(
         period_min, period_max, float(np.ptp(raw_time)), num_periods
     )
     coarse_lc = _uniform_errors(coarse_lc)
-    bls_1 = coarse_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
+    bls_1 = _uniform_errors(_bin_for_search(coarse_lc)).to_periodogram(method="bls", period=periods, frequency_factor=1.0)
 
     p1 = float(bls_1.period_at_max_power.value)
     t0_1 = float(bls_1.transit_time_at_max_power.value)
@@ -643,11 +701,17 @@ def analyze_target(
         raise ValueError(f"Not enough cadences remain after transit masking for '{target}'.")
 
     clean_lc = _uniform_errors(clean_lc)
-    bls_2 = clean_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
-    p2 = float(bls_2.period_at_max_power.value)
-    t0_2 = float(bls_2.transit_time_at_max_power.value)
-    dur_2 = float(bls_2.duration_at_max_power.value)
-    depth = float(bls_2.depth_at_max_power.value)
+    bls_2 = _uniform_errors(_bin_for_search(clean_lc)).to_periodogram(
+        method="bls", period=periods, frequency_factor=1.0
+    )
+    # Refine the winner on the unbinned data
+    best = float(bls_2.period_at_max_power.value)
+    near = np.linspace(max(period_min, best * 0.998), min(period_max, best * 1.002), 201)
+    fine = clean_lc.to_periodogram(method="bls", period=near, frequency_factor=1.0)
+    p2 = float(fine.period_at_max_power.value)
+    t0_2 = float(fine.transit_time_at_max_power.value)
+    dur_2 = float(fine.duration_at_max_power.value)
+    depth = float(fine.depth_at_max_power.value)
     if not np.all(np.isfinite([p2, t0_2, dur_2, depth])) or p2 <= 0 or dur_2 <= 0:
         raise ValueError(f"BLS did not produce a valid transit solution for '{target}'.")
     radius_ratio = float(np.sqrt(max(depth, 0.0)))
@@ -790,7 +854,7 @@ def analyze_target(
         warnings.append("Strong harmonic alias detected (P/2 or 2P >= 0.50x peak power) — verify transit depth & odd/even dips.")
     if diagnostics["boundary_hit"]:
         warnings.append("Best period is near the search-range boundary; widen [P_min, P_max] to check for aliases.")
-    if (double_ratio is None or double_ratio == 0.0) and (p2 * 2.0) > period_max:
+    if diagnostics["odd_even_ratio"] is None and (p2 * 2.0) > period_max:
         warnings.append(
             f"2P ({p2 * 2.0:.4f} d) lies outside period_max ({period_max:g} d) — re-run with a wider upper period or check odd/even depths."
         )
@@ -814,7 +878,7 @@ def analyze_target(
         and (p2 / 2.0) < period_min
     ):
         suggested_periods.append(round(float(p2 / 2.0), 5))
-    if (double_ratio is None or double_ratio == 0.0) and period_max < p2 * 2.0 <= baseline_days:
+    if diagnostics["odd_even_ratio"] is None and period_max < p2 * 2.0 <= baseline_days:
         suggested_periods.append(round(float(p2 * 2.0), 5))
 
     vetting_score, vetting_disposition = compute_vetting_summary(
@@ -838,6 +902,10 @@ def analyze_target(
         vetting_score = min(vetting_score, 50)
         vetting_disposition = "REVIEW"
         warnings.insert(0, f"Single transit at BTJD {t0_2:.4f}: the period is NOT measured. Add more sectors.")
+    transits = _transit_table(clean_time_arr, clean_flux_arr, p2, t0_2, dur_2)
+    checks = _reliability(transits, snr, odd_even, diagnostics["odd_even_sigma"], sec_ratio, shift_px)
+    if vetting_disposition == "PASS" and any(c["status"] != "passed" for c in checks):
+        vetting_disposition = "REVIEW"
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
         target=target,
@@ -884,5 +952,7 @@ def analyze_target(
         gaia_status=tpf_diag["gaia_status"],
         n_sectors_available=n_sectors_available,
         period_measured=not single_transit,
+        transits=transits,
+        checks=checks,
     )
     

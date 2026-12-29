@@ -790,6 +790,8 @@
       <div id="resultsBlock" style="display:none;">
         <div id="verdictBanner" class="banner">No analysis loaded yet.</div>
 
+        <div id="reportCard" class="card" style="overflow-x:auto; margin-bottom:18px;"></div>
+
         <div class="metrics">
           <div class="metric"><div class="k">Detected Period</div><div id="mPeriod" class="v">—</div></div>
           <div class="metric"><div class="k">Dip Depth (ΔF/F)</div><div id="mDepth" class="v">—</div></div>
@@ -1172,6 +1174,12 @@
         .map((p) => `<button class="btn" onclick="applyPreset('${escapeHtml(run.target)}', ${Math.max(0.1, Number(p) * 0.5).toFixed(2)}, ${Math.max(Number(p) * 1.5, run.period_max).toFixed(2)}, null); runAnalysis();">Try ${Number(p).toFixed(4)} d</button>`)
         .join(" ");
       banner.innerHTML = `${escapeHtml(banner.textContent)}${sugHtml ? ` <span class="history-actions">${sugHtml}</span>` : ""}`;
+
+      const rows = (run.transits || []).map((t) =>
+        `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
+      document.getElementById("reportCard").innerHTML =
+        `<strong>Reliability report</strong><div>${(run.checks || []).map((c) => `${escapeHtml(c.name)}: <b>${escapeHtml(c.status)}</b>`).join(" · ")}</div>
+         <table style="width:100%; margin-top:10px; text-align:left;"><tr><th>Mid-time (BTJD)</th><th>Depth (ppm)</th><th>Points</th></tr>${rows}</table>`;
 
       showView("analysis");
       renderAnalysisCharts(run);
