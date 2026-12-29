@@ -754,7 +754,7 @@ def analyze_target(
         period_min, period_max, float(np.ptp(raw_time)), num_periods
     )
     coarse_lc = _uniform_errors(coarse_lc)
-    bls_1 = _uniform_errors(_bin_for_search(coarse_lc)).to_periodogram(method="bls", period=periods, frequency_factor=1.0)
+    bls_1 = _uniform_errors(_bin_for_search(coarse_lc)).to_periodogram(method="bls", period=periods, frequency_factor=1e9)
 
     p1 = float(bls_1.period_at_max_power.value)
     t0_1 = float(bls_1.transit_time_at_max_power.value)
@@ -773,12 +773,12 @@ def analyze_target(
 
     clean_lc = _uniform_errors(clean_lc)
     bls_2 = _uniform_errors(_bin_for_search(clean_lc)).to_periodogram(
-        method="bls", period=periods, frequency_factor=1.0
+        method="bls", period=periods, frequency_factor=1e9  # only sizes lightkurve's unused default grid
     )
     # Refine the winner on the unbinned data
     best = float(bls_2.period_at_max_power.value)
     near = np.linspace(max(period_min, best * 0.998), min(period_max, best * 1.002), 201)
-    fine = clean_lc.to_periodogram(method="bls", period=near, frequency_factor=1.0)
+    fine = clean_lc.to_periodogram(method="bls", period=near, frequency_factor=1e9)
     p2 = float(fine.period_at_max_power.value)
     t0_2 = float(fine.transit_time_at_max_power.value)
     dur_2 = float(fine.duration_at_max_power.value)
