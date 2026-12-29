@@ -12,3 +12,4 @@ astropy
 
 batman-package
 scipy
+setuptools

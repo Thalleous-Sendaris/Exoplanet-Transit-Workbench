@@ -190,8 +190,13 @@ def _transit_table(time, flux, period, t0, duration):
 
 def _fit_transit(time, flux, period, t0, duration, depth):
     """Fit a limb-darkened (Mandel-Agol) model. Limb darkening is fixed, orbit circular."""
-    import batman
-    from scipy.optimize import curve_fit
+    try:  # an optional extra: a missing library must not stop the whole analysis
+        import setuptools  # noqa: F401  (supplies distutils on Python 3.12+)
+        import batman
+        from scipy.optimize import curve_fit
+    except ImportError as exc:
+        print(f"[model fit] unavailable: {exc}")
+        return None
 
     phase = (time - t0 + 0.5 * period) % period - 0.5 * period
     keep = np.abs(phase) < 2.5 * duration
