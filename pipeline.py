@@ -364,7 +364,7 @@ def _query_gaia_neighbors(
         target_mag = float(mags[target_idx])
 
         mask_nbr = (
-            (seps > 1.0)
+            (np.arange(seps.size) != target_idx)  # never count the target itself
             & (seps <= radius_arcsec)
             & ((mags - target_mag) <= delta_mag_max)
         )

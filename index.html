@@ -1201,7 +1201,7 @@
       }
       if (run.warnings && run.warnings.length) {
         banner.className = "banner warn";
-        banner.textContent = `Alias check: ${run.warnings.join(" · ")}`;
+        banner.textContent = `Vetting: ${run.warnings.join(" · ")}`;
       } else {
         banner.className = "banner";
         banner.textContent = "No P/2 or 2P alias flags in this scan; still verify odd/even depths and eclipsing-binary scenarios.";
