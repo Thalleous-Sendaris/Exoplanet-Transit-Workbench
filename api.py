@@ -56,6 +56,13 @@ def _downsample_xy(x: np.ndarray, y: np.ndarray, max_pts: int = 900):
     return [_clean_float(v) for v in xs], [_clean_float(v) for v in ys]
 
 
+def _downsample_peaks(x: np.ndarray, y: np.ndarray, buckets: int = 800):
+    """Keep the highest point of each bucket so narrow BLS peaks survive."""
+    y_safe = np.where(np.isfinite(y), y, -np.inf)
+    idx = [c[np.argmax(y_safe[c])] for c in np.array_split(np.arange(len(x)), min(buckets, len(x)))]
+    return [_clean_float(v) for v in x[idx]], [_clean_float(v) for v in y[idx]]
+
+
 def _sanitize_json(obj):
     if isinstance(obj, float):
         return None if not math.isfinite(obj) else obj
@@ -85,7 +92,7 @@ def analyze(req: AnalyzeRequest):
 
     target_clean = req.target.strip()
     cache_key = (
-        f"{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+        f"v3|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
     )
 
     if not req.force_refresh:
@@ -103,8 +110,10 @@ def analyze(req: AnalyzeRequest):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    p_x, p_y = _downsample_xy(res.period_grid, res.bls_power, 800)
-    f_x, f_y = _downsample_xy(res.binned_phase, res.binned_flux, 500)
+    p_x, p_y = _downsample_peaks(res.period_grid, res.bls_power)
+    ok = np.isfinite(res.binned_flux)  # empty phase bins (data gaps) are NaN
+    b_x, b_y = _downsample_xy(res.binned_phase[ok], res.binned_flux[ok], 1500)
+    f_x, f_y = _downsample_xy(res.folded_phase, res.folded_flux, 3000)
     c_x, c_y = _downsample_xy(res.clean_time, res.clean_flux, 900)
 
     payload = _sanitize_json(
@@ -144,6 +153,7 @@ def analyze(req: AnalyzeRequest):
             "warnings": res.warnings,
             "periodogram": {"x": p_x, "y": p_y},
             "folded": {"x": f_x, "y": f_y},
+            "binned": {"x": b_x, "y": b_y},
             "detrended": {"x": c_x, "y": c_y},
             "cached": False,
         }

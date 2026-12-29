@@ -1043,7 +1043,7 @@
 
       const scatterPts = data.folded.x
         .map((x, i) => ({ x: Number(x), y: Number(data.folded.y[i]) }))
-        .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+        .filter((pt, i) => data.folded.y[i] !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y));
 
       const hasBinned = data.binned && Array.isArray(data.binned.x) && Array.isArray(data.binned.y) && data.binned.x.length > 0;
       const binnedPts = hasBinned

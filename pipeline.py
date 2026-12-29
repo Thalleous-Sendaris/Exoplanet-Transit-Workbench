@@ -100,6 +100,17 @@ def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, tar
     return 0.0
 
 
+def _uniform_errors(lc):
+    """Give every cadence the same robust error so one bad flux_err cannot dominate BLS."""
+    flux = np.asarray(lc.flux.value, dtype=float)
+    sigma = 1.4826 * float(np.nanmedian(np.abs(flux - np.nanmedian(flux))))
+    if not np.isfinite(sigma) or sigma <= 0:
+        raise ValueError("Light curve has no measurable scatter.")
+    out = lc.copy()
+    out.flux_err = np.full(flux.size, sigma) * out.flux.unit
+    return out
+
+
 def _format_sector_label(sectors: object) -> str | None:
     if sectors is None:
         return None
@@ -580,6 +591,7 @@ def analyze_target(
     if len(coarse_lc) < 3:
         raise ValueError(f"Not enough cadences remain to search for transits in '{target}'.")
     periods = np.linspace(period_min, period_max, num_periods)
+    coarse_lc = _uniform_errors(coarse_lc)
     bls_1 = coarse_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
 
     p1 = float(bls_1.period_at_max_power.value)
@@ -597,6 +609,7 @@ def analyze_target(
     if len(clean_lc) < 3:
         raise ValueError(f"Not enough cadences remain after transit masking for '{target}'.")
 
+    clean_lc = _uniform_errors(clean_lc)
     bls_2 = clean_lc.to_periodogram(method="bls", period=periods, frequency_factor=1.0)
     p2 = float(bls_2.period_at_max_power.value)
     t0_2 = float(bls_2.transit_time_at_max_power.value)
@@ -611,11 +624,18 @@ def analyze_target(
     if finite_power.size == 0:
         raise ValueError(f"BLS produced no finite periodogram power for '{target}'.")
     max_pow = float(np.max(finite_power))
+    if np.ptp(finite_power) <= 1e-6 * abs(max_pow):
+        raise ValueError("Periodogram is flat: bad cadences dominate, so no period can be trusted.")
 
     half_ratio = _ratio_near(periods, power_grid, max_pow, p2 / 2.0)
     double_ratio = _ratio_near(periods, power_grid, max_pow, p2 * 2.0)
 
     warnings: list[str] = []
+    baseline_days = float(np.ptp(raw_time))
+    if period_max > baseline_days / 2:
+        warnings.append(
+            f"Data spans {baseline_days:.1f} d: periods above {baseline_days / 2:.1f} d cannot show two transits in every case."
+        )
     clean_time_arr = np.asarray(clean_lc.time.value, dtype=float)
     clean_flux_arr = np.asarray(clean_lc.flux.value, dtype=float)
     first_sector_if_any = _first_sector(getattr(clean_lc, "sector", None))
@@ -631,14 +651,6 @@ def analyze_target(
         sectors=first_sector_if_any,
     )
 
-    tpf_diag: TPFDiagnostics = {
-        "centroid_shift_px": None,
-        "neighbor_count_gaia": None,
-        "dilution_frac_gaia": None,
-        "warnings": [],
-        "tpf_used": False,
-        "gaia_status": "not_requested",
-    }
     tpf_diag: TPFDiagnostics = {
         "centroid_shift_px": None,
         "neighbor_count_gaia": None,
@@ -752,6 +764,7 @@ def analyze_target(
     folded = clean_lc.fold(period=p2, epoch_time=t0_2)
     binned = folded.bin(time_bin_size=bin_size)
 
+    single_transit = n_obs < 2
     suggested_periods: list[float] = []
     if (
         sec_ratio is not None
@@ -779,6 +792,11 @@ def analyze_target(
         centroid_shift_px=shift_px,
         dilution_frac_gaia=tpf_diag["dilution_frac_gaia"],
     )
+    if single_transit:
+        suggested_periods = []
+        vetting_score = min(vetting_score, 50)
+        vetting_disposition = "REVIEW"
+        warnings.insert(0, f"Single transit at BTJD {t0_2:.4f}: the period is NOT measured. Add more sectors.")
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
         target=target,
