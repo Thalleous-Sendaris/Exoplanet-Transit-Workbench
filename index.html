@@ -600,6 +600,25 @@
     }
   .metrics { scroll-margin-top: 72px; }
   #resultsBlock { padding-top: 12px; }
+    .detail-card { margin-top:18px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); overflow:hidden; }
+    .tabs { display:flex; gap:4px; padding:0 14px; border-bottom:1px solid var(--line); overflow-x:auto; }
+    .tabs button { background:none; border:0; border-bottom:2px solid transparent; color:var(--muted); font:inherit; padding:15px 14px 13px; cursor:pointer; }
+    .tabs button[aria-selected="true"] { color:var(--text); border-bottom-color:var(--accent); }
+    .tabs button:focus-visible { outline:2px solid var(--silver); outline-offset:-4px; }
+    [role="tabpanel"] { padding:20px; }
+    .cap { color:var(--muted); font-size:.85rem; margin:0 0 14px; }
+    .checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; }
+    .check { border:1px solid var(--line); border-left:3px solid var(--c); border-radius:var(--r-sm); padding:10px 14px; }
+    .check span { display:block; color:var(--muted); font-size:.82rem; }
+    .check b { color:var(--c); font-weight:600; }
+    .fit { display:flex; flex-wrap:wrap; gap:36px; margin-top:22px; padding-top:18px; border-top:1px solid var(--line); }
+    .fit strong { display:block; font-size:1.5rem; font-variant-numeric:tabular-nums; }
+    .fit span { color:var(--muted); font-size:.82rem; }
+    .ttable { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; margin-bottom:22px; }
+    .ttable th, .ttable td { text-align:right; padding:8px 4px; border-bottom:1px solid var(--line); }
+    .ttable th { color:var(--muted); font-weight:500; font-size:.82rem; }
+    .ttable th:first-child, .ttable td:first-child { text-align:left; }
+    #transitGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:16px; font-size:.82rem; color:var(--muted); }
   </style>
 </head>
 <body>
@@ -790,17 +809,6 @@
       <div id="resultsBlock" style="display:none;">
         <div id="verdictBanner" class="banner">No analysis loaded yet.</div>
 
-        <div id="reportCard" class="card" style="overflow-x:auto; margin-bottom:18px;"></div>
-
-        <div class="plot-card" style="margin-bottom:18px;">
-          <strong>Detrending check</strong> · grey = normalized data, white = removed baseline
-          <div style="height:260px;"><canvas id="trendCanvas"></canvas></div>
-        </div>
-        <div class="plot-card" style="margin-bottom:18px;">
-          <strong>Individual transits</strong> · hours from mid-transit, white = model
-          <div id="transitGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:14px; margin-top:10px;"></div>
-        </div>
-
         <div class="metrics">
           <div class="metric"><div class="k">Detected Period</div><div id="mPeriod" class="v">—</div></div>
           <div class="metric"><div class="k">Dip Depth (ΔF/F)</div><div id="mDepth" class="v">—</div></div>
@@ -834,6 +842,24 @@
             <div class="legend-note">Baseline smoothed with transits masked out</div>
           </div>
           <div class="canvas-box tall"><canvas id="cleanCanvas"></canvas></div>
+        </div>
+
+        <div class="detail-card">
+          <div class="tabs" role="tablist" aria-label="Analysis details">
+            <button type="button" role="tab" aria-selected="true" data-tab="tabChecks">Reliability</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="tabTransits">Transits</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="tabDetrend">Detrending</button>
+          </div>
+          <div id="tabChecks" role="tabpanel"><div id="reportCard"></div></div>
+          <div id="tabTransits" role="tabpanel" hidden>
+            <div id="transitTable"></div>
+            <p class="cap">Each transit in hours from its middle. The line is the fitted model.</p>
+            <div id="transitGrid"></div>
+          </div>
+          <div id="tabDetrend" role="tabpanel" hidden>
+            <p class="cap">Dots are the normalized data. The line is the baseline that was removed.</p>
+            <div style="height:300px;"><canvas id="trendCanvas"></canvas></div>
+          </div>
         </div>
       </div>
 
@@ -995,6 +1021,14 @@
         delete charts[key];
       }
     }
+
+    document.querySelectorAll('.tabs [role="tab"]').forEach((tab) => tab.addEventListener("click", () => {
+      document.querySelectorAll('.tabs [role="tab"]').forEach((t) => {
+        t.setAttribute("aria-selected", String(t === tab));
+        document.getElementById(t.dataset.tab).hidden = t !== tab;
+      });
+      Object.values(charts).forEach((c) => c && c.resize());
+    }));
 
     function renderAnalysisCharts(data) {
       // {x, y} points, with a break wherever the data has a gap
@@ -1214,15 +1248,20 @@
       banner.innerHTML = `${escapeHtml(banner.textContent)}${sugHtml ? ` <span class="history-actions">${sugHtml}</span>` : ""}`;
 
       const m = run.model_fit;
-      const fitLine = !m ? "Model fit: not available"
-        : !m.constrained ? "Model fit: unconstrained (the data cannot separate b from a/R*)"
-        : `Model fit: Rp/R* ${m.rp.toFixed(4)} ± ${m.rp_err.toFixed(4)} · impact b ${m.b.toFixed(2)} ± ${m.b_err.toFixed(2)} · a/R* ${m.a_rs.toFixed(1)} ± ${m.a_rs_err.toFixed(1)}${m.used_stellar_prior ? " (uses catalogue star mass and radius)" : ""}`;
+      const tone = { passed: "#9fc7a4", failed: "#e08a80", inconclusive: "#d9bc7a" };
+      const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+      const checks = (run.checks || []).map((c) =>
+        `<div class="check" style="--c:${tone[c.status] || "#a6a5a2"}"><span>${escapeHtml(c.name)}</span><b>${escapeHtml(cap(c.status))}</b></div>`).join("");
+      const stat = (label, v, e, d) => `<div><span>${label}</span><strong>${v.toFixed(d)}</strong><span>± ${e.toFixed(d)}</span></div>`;
+      const fit = !m ? '<p class="cap" style="margin-top:18px;">No model fit for this run.</p>'
+        : !m.constrained ? '<p class="cap" style="margin-top:18px;">Model fit unconstrained: the data cannot separate b from a/R*.</p>'
+        : `<div class="fit">${stat("Radius ratio Rp/R*", m.rp, m.rp_err, 4)}${stat("Impact parameter b", m.b, m.b_err, 2)}${stat("Orbit size a/R*", m.a_rs, m.a_rs_err, 1)}</div>
+           ${m.used_stellar_prior ? '<p class="cap" style="margin:12px 0 0;">a/R* is guided by the catalogue mass and radius of the star.</p>' : ""}`;
+      document.getElementById("reportCard").innerHTML = checks ? `<div class="checks">${checks}</div>${fit}` : '<p class="cap">Run the analysis again to get a reliability report.</p>';
       const rows = (run.transits || []).map((t) =>
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
-      document.getElementById("reportCard").innerHTML =
-        `<strong>Reliability report</strong><div>${(run.checks || []).map((c) => `${escapeHtml(c.name)}: <b>${escapeHtml(c.status)}</b>`).join(" · ")}</div>
-         <div style="margin-top:8px;">${fitLine}</div>
-         <table style="width:100%; margin-top:10px; text-align:left;"><tr><th>Mid-time (BTJD)</th><th>Depth (ppm)</th><th>Points</th></tr>${rows}</table>`;
+      document.getElementById("transitTable").innerHTML = rows
+        ? `<table class="ttable"><tr><th>Mid-time (BTJD)</th><th>Depth (ppm)</th><th>Points</th></tr>${rows}</table>` : "";
 
       showView("analysis");
       renderAnalysisCharts(run);
