@@ -879,6 +879,22 @@
     let runs = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "[]");
     let charts = {};
 
+    // Browser storage is small: save runs without the large plot arrays, and never fail a run over it.
+    function saveRuns() {
+      const slim = runs.map(({ raw, trend, ...run }) => ({
+        ...run, transits: (run.transits || []).map(({ x, y, ...t }) => t)
+      }));
+      while (slim.length) {
+        try {
+          sessionStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+          return;
+        } catch (e) {
+          slim.pop(); // drop the oldest run and retry
+        }
+      }
+      try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* storage unavailable */ }
+    }
+
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
     function setOverlay(open, state = "searching", title = "", sub = "") {
@@ -1366,7 +1382,7 @@
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
         };
         runs.unshift(entry);
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
+        saveRuns();
         syncHistoryVisibility();
 
         loadAnalysis(entry);
