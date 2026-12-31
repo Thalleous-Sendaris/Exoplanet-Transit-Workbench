@@ -846,6 +846,7 @@
 
         <div class="detail-card">
           <div class="tabs" role="tablist" aria-label="Analysis details">
+            <button type="button" id="reportBtn" style="order:9;margin-left:auto;white-space:nowrap;">Download report</button>
             <button type="button" role="tab" aria-selected="true" data-tab="tabChecks">Reliability</button>
             <button type="button" role="tab" aria-selected="false" data-tab="tabTransits">Transits</button>
             <button type="button" role="tab" aria-selected="false" data-tab="tabDetrend">Detrending</button>
@@ -885,6 +886,50 @@
     let charts = {};
 
     // Browser storage is small: save runs without the large plot arrays, and never fail a run over it.
+    function eclipseText(run) {
+      const e = run.eclipse;
+      if (!e || e.limit == null) return "";
+      const what = e.detected ? `A dip half an orbit later measures ${(e.depth * 1e6).toFixed(0)} ppm.`
+        : `No secondary eclipse seen. One deeper than ${(e.limit * 1e6).toFixed(0)} ppm (${(e.fraction * 100).toFixed(0)}% of the transit) is unlikely.`;
+      return `<p class="cap" style="margin-top:14px;">${what} Assumes a circular orbit.</p>`;
+    }
+
+    function reportHtml(run) {
+      const esc = (v) => String(v ?? "n/a").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+      const n = (v, d) => v == null ? "n/a" : Number(v).toFixed(d);
+      const pm = (v, e, d) => v == null ? "n/a" : e == null ? n(v, d) : `${n(v, d)} ± ${n(e, d)}`;
+      const table = (head, rows) => `<table><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+      const m = run.model_fit && run.model_fit.constrained ? run.model_fit : null;
+      const st = run.star;
+      const results = [["Period (d)", run.period_measured === false ? "not measured" : n(run.period_days, 5) + " (no uncertainty estimated)"],
+        ["First fitted mid-transit (BTJD)", n(run.t0_btjd, 4)],
+        ["Depth (ppm)", n(run.depth_frac == null ? null : run.depth_frac * 1e6, 0)],
+        ["Rp/R*", m ? pm(m.rp, m.rp_err, 4) : "no constrained fit"],
+        ["Impact parameter", m ? pm(m.b, m.b_err, 2) : "n/a"],
+        ["a/R* (guided by catalogue star)", m ? pm(m.a_rs, m.a_rs_err, 1) : "n/a"]];
+      return `<!doctype html><meta charset="utf-8"><title>Transit report</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;color:#111}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ccc;text-align:left;padding:5px}</style>
+<h1>Transit analysis: ${esc(run.target || run.target_name)}</h1>
+<p>Generated ${new Date().toISOString().slice(0, 10)}. Data: TESS SPOC 2-minute light curves, ${esc(run.sector_label)}.</p>
+<h2>Results</h2>${table(["Quantity", "Value"], results)}
+<h2>Checks</h2>${table(["Check", "Outcome"], (run.checks || []).map((c) => [c.name, c.status]))}${eclipseText(run)}
+<h2>Planet properties</h2>${table(["Signal", "Radius (Earth)", "Distance (AU)", "Starlight (Earth)", "Temperature (K)"], (run.planets || []).map((p) => [p.label, pm(p.radius, p.radius_error, 2), n(p.a_au, 4), pm(p.insolation, p.insolation_error, 2), pm(p.teq, p.teq_error, 0)]))}
+<p>Star source: ${esc(st && st.source)}.</p>
+<h2>Other signals searched</h2>${table(["Period (d)", "Signal to noise", "Outcome"], (run.extra_signals || []).map((s) => [n(s.period, 4), n(s.snr, 1), s.status]))}
+<h2>Method and assumptions</h2><ul><li>Box least squares period search on binned data, refined on full data.</li><li>Flattening with transits masked.</li><li>Transit model: circular orbit, fixed limb darkening.</li><li>Temperature assumes no reflected light and no atmosphere.</li></ul>
+<h2>Limits</h2><ul><li>This is not a planet confirmation. Checks not passed or not run are not evidence in favour.</li><li>The signal to noise cutoff for extra signals rests on only a few simulations.</li><li>No injection-recovery test has been run, so missed planets cannot be ruled out.</li><li>Stars sharing a TESS pixel with the target cannot be separated.</li></ul>`;
+    }
+
+    function downloadReport(run) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([reportHtml(run)], { type: "text/html" }));
+      a.download = `transit-report-${String(run.target || "target").replace(/\W+/g, "-")}.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
     function saveRuns() {
       const slim = runs.map(({ raw, trend, ...run }) => ({
         ...run, transits: (run.transits || []).map(({ x, y, ...t }) => t),
@@ -1314,6 +1359,7 @@
         : !m.constrained ? '<p class="cap" style="margin-top:18px;">Model fit unconstrained: the data cannot separate b from a/R*.</p>'
         : `<div class="fit">${stat("Radius ratio Rp/R*", m.rp, m.rp_err, 4)}${stat("Impact parameter b", m.b, m.b_err, 2)}${stat("Orbit size a/R*", m.a_rs, m.a_rs_err, 1)}</div>
            ${m.used_stellar_prior ? '<p class="cap" style="margin:12px 0 0;">a/R* is guided by the catalogue mass and radius of the star.</p>' : ""}`;
+      document.getElementById("reportBtn").onclick = () => downloadReport(run);
       const ap = run.aperture;
       const ppm = (x) => (x * 1e6).toFixed(0);
       const apertureHtml = ap
@@ -1321,7 +1367,7 @@
             `<tr><td>${k}</td><td>${ppm(ap[k].depth)} ± ${ppm(ap[k].error)}</td></tr>`).join("")}</table>
            <p class="cap">This test could notice a depth change of about ${ap.detectable == null ? "n/a" : (ap.detectable * 100).toFixed(0) + "%"} or more.</p>`
         : '<p class="cap" style="margin-top:18px;">Aperture test not run. Tick the pixel-level check to include it.</p>';
-      document.getElementById("reportCard").innerHTML = checks ? `<div class="checks">${checks}</div>${fit}${apertureHtml}` : '<p class="cap">Run the analysis again to get a reliability report.</p>';
+      document.getElementById("reportCard").innerHTML = checks ? `<div class="checks">${checks}</div>${eclipseText(run)}${fit}${apertureHtml}` : '<p class="cap">Run the analysis again to get a reliability report.</p>';
       const rows = (run.transits || []).map((t) =>
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
       document.getElementById("transitTable").innerHTML = rows

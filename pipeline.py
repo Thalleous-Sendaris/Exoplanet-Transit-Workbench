@@ -84,6 +84,7 @@ class TransitResult:
     checks: list = field(default_factory=list)
     model_fit: dict | None = None
     aperture: dict | None = None
+    eclipse: dict | None = None
     star: dict | None = None
     planets: list = field(default_factory=list)
     extra_signals: list = field(default_factory=list)
@@ -438,6 +439,7 @@ def _next_signal(found, periods, raw_lc, window):
     if secondary is not None and secondary <= 0:
         secondary = None
     checks = _reliability(rows, snr, ratio, ratio_sigma, secondary, None)
+    checks[4]["status"] = _secondary(t, f, p, start, dur, depth)["status"]
     # A leftover of an earlier signal matches its period family AND its timing
     related = any(
         any(abs(p / per / k - 1) < 0.01 for k in (1 / 3, 0.5, 1, 2, 3))
@@ -472,6 +474,23 @@ def _baseline_spikes(time, trend):
         if all(abs(t[i] - s["time"]) > 0.5 for s in found):
             found.append({"time": float(t[i]), "ppm": float(d[i] * 1e6)})
     return found
+
+
+def _secondary(time, flux, period, t0, duration, depth):
+    """Look half an orbit later and say how deep an eclipse could still be hiding."""
+    rows = _transit_table(time, flux, period, t0 + period / 2, duration)
+    if not rows or depth <= 0:
+        return {"status": "not evaluated", "depth": None, "limit": None}
+    w = np.array([1 / r["error"] ** 2 for r in rows])
+    found = float(np.average([r["depth"] for r in rows], weights=w))
+    error = float(w.sum() ** -0.5)
+    limit = max(found, 0.0) + 3 * error
+    if found > 3 * error:
+        status = "failed" if found / depth >= 0.35 else "passed"
+    else:
+        status = "passed" if limit / depth < 0.35 else "inconclusive"
+    return {"status": status, "depth": found, "error": error, "limit": limit,
+            "detected": bool(found > 3 * error), "fraction": limit / depth}
 
 
 def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
@@ -1193,6 +1212,8 @@ def analyze_target(
         warnings.insert(0, f"Single transit at BTJD {t0_2:.4f}: the period is NOT measured. Add more sectors.")
     transits = _transit_table(clean_time_arr, clean_flux_arr, p2, t0_2, dur_2)
     checks = _reliability(transits, snr, odd_even, diagnostics["odd_even_sigma"], sec_ratio, shift_px)
+    eclipse = _secondary(clean_time_arr, clean_flux_arr, p2, t0_2, dur_2, depth)
+    checks[4]["status"] = eclipse["status"]
     aperture = None
     if include_tpf and not single_transit:
         aperture = _aperture_test(target, used_sectors, p2, t0_2, dur_2, window_length)
@@ -1288,6 +1309,7 @@ def analyze_target(
         checks=checks,
         model_fit=model_fit,
         aperture=aperture,
+        eclipse=eclipse,
         star=star,
         planets=planets,
         extra_signals=extra_signals,
