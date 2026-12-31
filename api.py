@@ -93,7 +93,7 @@ def analyze(req: AnalyzeRequest):
 
     target_clean = req.target.strip()
     cache_key = (
-        f"v19|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+        f"v20|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
     )
 
     if not req.force_refresh:
@@ -176,14 +176,16 @@ def analyze(req: AnalyzeRequest):
         }
     )
 
-    save_cached_run(
-        cache_key=cache_key,
-        target=res.target,
-        period_min=req.period_min,
-        period_max=req.period_max,
-        include_tpf=req.include_tpf,
-        payload=payload,
-    )
+    # Never cache a partial result: a later run should try again
+    if not any("could not be loaded" in w or "diagnostics failed" in w for w in res.warnings):
+        save_cached_run(
+            cache_key=cache_key,
+            target=res.target,
+            period_min=req.period_min,
+            period_max=req.period_max,
+            include_tpf=req.include_tpf,
+            payload=payload,
+        )
     return payload
 
 

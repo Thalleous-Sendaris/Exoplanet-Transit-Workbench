@@ -2,7 +2,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TypedDict
 import numpy as np
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import lightkurve as lk
 
@@ -134,23 +133,17 @@ def _load_sectors(target: str, max_sectors: int):
         rows.setdefault(int(sector), i)
 
     times, fluxes, errors, used, warnings = [], [], [], [], []
-    wanted = sorted(rows)[:max_sectors]
-
-    def fetch(sector):
+    # One at a time: lightkurve swaps sys.stdout while downloading, which is not thread-safe
+    for sector in sorted(rows)[:max_sectors]:
         try:
-            return search[rows[sector]].download().remove_nans().normalize(), None
+            lc = search[rows[sector]].download().remove_nans().normalize()
         except Exception as exc:
-            return None, exc
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for sector, (lc, problem) in zip(wanted, pool.map(fetch, wanted)):
-            if lc is None:
-                warnings.append(f"Sector {sector} could not be loaded: {problem}")
-                continue
-            times.append(np.asarray(lc.time.value, dtype=float))
-            fluxes.append(np.asarray(lc.flux.value, dtype=float))
-            errors.append(np.asarray(lc.flux_err.value, dtype=float))
-            used.append(sector)
+            warnings.append(f"Sector {sector} could not be loaded: {exc}")
+            continue
+        times.append(np.asarray(lc.time.value, dtype=float))
+        fluxes.append(np.asarray(lc.flux.value, dtype=float))
+        errors.append(np.asarray(lc.flux_err.value, dtype=float))
+        used.append(sector)
 
     if not used:
         raise ValueError(f"Unable to download any TESS light curve for '{target}'.")
