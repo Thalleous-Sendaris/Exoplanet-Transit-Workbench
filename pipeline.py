@@ -400,6 +400,10 @@ def _next_signal(found, periods, raw_lc, window):
             mask |= np.abs(_phase(raw_t, per, start)) <= width
         flat = np.asarray(raw_lc.flatten(window_length=window, mask=mask).flux.value, dtype=float)
         use = np.isfinite(flat) & (flat < 1 + 5 * np.nanstd(flat))
+        # Drop the edges next to data gaps, where slopes mimic dips (chosen without looking at depth)
+        breaks = np.flatnonzero(np.diff(raw_t) > 0.1)
+        for edge in np.concatenate([[raw_t[0], raw_t[-1]], raw_t[breaks], raw_t[breaks + 1]]):
+            use &= np.abs(raw_t - edge) > 0.25
         for per, start, width in found:
             use &= np.abs(_phase(raw_t, per, start)) > width
         return raw_t[use], flat[use]
@@ -1245,7 +1249,9 @@ def analyze_target(
             if signal is None:
                 break
             extra_signals.append(signal)
-            found.append((signal["period"], signal["t0"], 0.75 * signal["duration"]))
+            # A rejected feature is masked generously, so its shoulders cannot win again
+            wide = 0.75 if signal["status"] == "worth following up" else 2.0
+            found.append((signal["period"], signal["t0"], wide * signal["duration"]))
     spikes = _baseline_spikes(raw_time, trend)
     star = _stellar_properties(raw_lc.meta.get("TICID"))
     planets = []

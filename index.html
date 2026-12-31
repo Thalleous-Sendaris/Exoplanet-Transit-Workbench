@@ -901,9 +901,15 @@
       const table = (head, rows) => `<table><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
       const m = run.model_fit && run.model_fit.constrained ? run.model_fit : null;
       const st = run.star;
+      const weights = (run.transits || []).map((t) => 1 / (t.error * t.error));
+      const total = weights.reduce((a, b) => a + b, 0);
+      const depthError = total ? 1e6 / Math.sqrt(total) : null;
+      const meanDepth = total ? 1e6 * run.transits.reduce((a, t, i) => a + t.depth * weights[i], 0) / total : null;
       const results = [["Period (d)", run.period_measured === false ? "not measured" : n(run.period_days, 5) + " (no uncertainty estimated)"],
         ["First fitted mid-transit (BTJD)", n(run.t0_btjd, 4)],
-        ["Depth (ppm)", n(run.depth_frac == null ? null : run.depth_frac * 1e6, 0)],
+        ["Depth (ppm)", pm(run.depth_frac == null ? null : run.depth_frac * 1e6, depthError, 0)],
+        ["Transits observed", (run.transits || []).length || "n/a"],
+        ["Signal to noise (from transit depths)", depthError ? n(meanDepth / depthError, 1) : "n/a"],
         ["Rp/R*", m ? pm(m.rp, m.rp_err, 4) : "no constrained fit"],
         ["Impact parameter", m ? pm(m.b, m.b_err, 2) : "n/a"],
         ["a/R* (guided by catalogue star)", m ? pm(m.a_rs, m.a_rs_err, 1) : "n/a"]];
