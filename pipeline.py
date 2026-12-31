@@ -178,20 +178,25 @@ def _bin_for_search(lc, minutes=10):
 
 
 def _transit_table(time, flux, period, t0, duration):
-    """Depth and standard error of every observed transit."""
+    """Depth of every transit against its own local baseline, from both sides."""
     phase = (time - t0 + 0.5 * period) % period - 0.5 * period
     inside = np.abs(phase) <= 0.5 * duration
     out = flux[~inside]
-    base = float(np.median(out))
-    sigma = 1.4826 * float(np.median(np.abs(out - base)))
+    sigma = 1.4826 * float(np.median(np.abs(out - np.median(out))))
     epochs = np.rint((time - t0) / period).astype(int)
     rows = []
     for e in np.unique(epochs[inside]):
         sel = inside & (epochs == e)
+        near = (epochs == e) & ~inside & (np.abs(phase) <= 3 * duration)
+        before, after = flux[near & (phase < 0)], flux[near & (phase > 0)]
         n = int(sel.sum())
-        if n >= 2:
-            rows.append({"mid_time": float(t0 + e * period), "depth": base - float(flux[sel].mean()),
-                         "error": sigma / n ** 0.5, "points": n})
+        # A transit seen from one side only cannot be told apart from a slope
+        if n < 2 or before.size < n / 2 or after.size < n / 2:
+            continue
+        base = 0.5 * float(before.mean() + after.mean())
+        error = sigma * float(np.sqrt(1 / n + 0.25 / before.size + 0.25 / after.size))
+        rows.append({"mid_time": float(t0 + e * period), "depth": base - float(flux[sel].mean()),
+                     "error": error, "points": n})
     return rows
 
 
@@ -312,7 +317,12 @@ def _next_signal(found, periods, raw_lc, window):
     if secondary is not None and secondary <= 0:
         secondary = None
     checks = _reliability(rows, snr, ratio, ratio_sigma, secondary, None)
-    related = any(abs(p / per / k - 1) < 0.01 for per, _, _ in found for k in (1 / 3, 0.5, 1, 2, 3))
+    # A leftover of an earlier signal matches its period family AND its timing
+    related = any(
+        any(abs(p / per / k - 1) < 0.01 for k in (1 / 3, 0.5, 1, 2, 3))
+        and abs(_phase(start, min(p, per), other)) < 2 * width
+        for per, other, width in found
+    )
     failed = any(c["status"] == "failed" for c in checks)
     status = ("alias of an earlier signal" if related
               else "failed a check" if failed and snr >= 8

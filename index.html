@@ -1129,6 +1129,13 @@
         });
       };
       const dots = (pts) => ({ data: pts, pointRadius: 1.5, backgroundColor: "rgba(176,173,169,0.5)" });
+      // half-hour averages make a shallow dip visible
+      const means = (x, y) => {
+        const bins = {};
+        x.forEach((v, i) => { const k = Math.floor(v * 2); (bins[k] = bins[k] || []).push(y[i]); });
+        return { data: Object.entries(bins).map(([k, a]) => ({ x: (Number(k) + 0.5) / 2, y: a.reduce((p, q) => p + q, 0) / a.length })),
+          pointRadius: 3.5, backgroundColor: "#d9bc7a" };
+      };
       const line = (pts) => ({ data: pts, showLine: true, pointRadius: 0, borderColor: "#fafaf9", borderWidth: 1.5 });
       if (data.raw && data.trend) {
         draw("trend", document.getElementById("trendCanvas"), [line(toPoints(data.trend, 0.5)), dots(toPoints(data.raw, Infinity))]);
@@ -1144,6 +1151,7 @@
         grid.appendChild(box);
         const sets = [dots(t.x.map((x, j) => ({ x, y: t.y[j] })))];
         if (fit) sets.unshift(line(fit.x.map((x, j) => ({ x, y: fit.y[j] }))));
+        sets.unshift(means(t.x, t.y));
         draw(`tr${i}`, box.querySelector("canvas"), sets, Math.min(...t.x), Math.max(...t.x));
       });
 
@@ -1163,10 +1171,11 @@
         s.transits.forEach((t, i) => {
           if (!t.x) return;
           const cell = document.createElement("div");
-          cell.innerHTML = `<span class="cap">BTJD ${t.mid_time.toFixed(2)}</span><div style="height:150px;"><canvas></canvas></div>`;
+          cell.innerHTML = `<span class="cap">BTJD ${t.mid_time.toFixed(2)}: ${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)} ppm</span><div style="height:150px;"><canvas></canvas></div>`;
           box.lastElementChild.appendChild(cell);
           const sets = [dots(t.x.map((x, j) => ({ x, y: t.y[j] })))];
           if (m && m.curve) sets.unshift(line(m.curve.x.map((x, j) => ({ x, y: m.curve.y[j] }))));
+          sets.unshift(means(t.x, t.y));
           draw(`trs${n}_${i}`, cell.querySelector("canvas"), sets, Math.min(...t.x), Math.max(...t.x));
         });
       });
