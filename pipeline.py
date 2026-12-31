@@ -83,6 +83,8 @@ class TransitResult:
     transits: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     model_fit: dict | None = None
+    star: dict | None = None
+    planets: list = field(default_factory=list)
     extra_signals: list = field(default_factory=list)
     baseline_spikes: list = field(default_factory=list)
     trend_flux: np.ndarray | None = None
@@ -221,6 +223,50 @@ def _transit_table(time, flux, period, t0, duration):
         rows.append({"mid_time": float(t0 + e * period), "depth": base - float(flux[sel].mean()),
                      "error": error, "points": n})
     return rows
+
+
+def _stellar_properties(ticid):
+    """Catalogue values with errors. Missing values stay missing: nothing is assumed."""
+    try:
+        from astroquery.mast import Catalogs
+        row = Catalogs.query_criteria(catalog="Tic", ID=int(ticid))[0]
+    except Exception as exc:
+        print(f"[star] catalogue unavailable: {exc}")
+        return None
+
+    def value(key):
+        try:
+            x = float(row[key])
+        except Exception:
+            return None
+        return x if np.isfinite(x) else None
+
+    out = {k: {"value": value(k), "error": value("e_" + k)}
+           for k in ("rad", "mass", "Teff", "logg", "lum", "MH")}
+    out["source"] = f"TESS Input Catalog (MAST), TIC {int(ticid)}"
+    return out
+
+
+def _planet_properties(star, label, period, rp, rp_err, from_model):
+    """Physical values that follow from the radius ratio and the catalogue star."""
+    if not star:
+        return None
+    get = lambda k: star[k]["value"]
+    radius, mass, teff, lum = get("rad"), get("mass"), get("Teff"), get("lum")
+    out = {"label": label, "from_model": from_model, "radius": None, "radius_error": None,
+           "a_au": None, "insolation": None, "teq": None}
+    if radius:
+        out["radius"] = rp * radius * 109.076
+        if rp_err is not None and star["rad"]["error"] is not None:
+            out["radius_error"] = out["radius"] * float(np.hypot(rp_err / rp, star["rad"]["error"] / radius))
+    if mass:
+        a = float((mass * (period / 365.25) ** 2) ** (1 / 3))
+        out["a_au"] = a
+        if lum:
+            out["insolation"] = lum / a ** 2
+        if teff and radius:
+            out["teq"] = teff * float(np.sqrt(radius * 0.00465047 / (2 * a)))
+    return out
 
 
 def _stellar_a_rs(ticid, period):
@@ -1123,6 +1169,18 @@ def analyze_target(
             extra_signals.append(signal)
             found.append((signal["period"], signal["t0"], 0.75 * signal["duration"]))
     spikes = _baseline_spikes(raw_time, trend)
+    star = _stellar_properties(raw_lc.meta.get("TICID"))
+    planets = []
+    candidates = [] if single_transit else [("Signal 1", p2, depth, model_fit)]
+    candidates += [(f"Signal {i + 2}", s["period"], s["depth"], s["model_fit"])
+                   for i, s in enumerate(extra_signals) if s["status"] == "worth following up"]
+    for label, per, dip, fitted in candidates:
+        good = bool(fitted and fitted["constrained"])
+        rp = fitted["rp"] if good else float(np.sqrt(max(dip, 0)))
+        if rp > 0:
+            row = _planet_properties(star, label, per, rp, fitted["rp_err"] if good else None, good)
+            if row:
+                planets.append(row)
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
         target=target,
@@ -1172,6 +1230,8 @@ def analyze_target(
         transits=transits,
         checks=checks,
         model_fit=model_fit,
+        star=star,
+        planets=planets,
         extra_signals=extra_signals,
         baseline_spikes=spikes,
         trend_flux=trend,

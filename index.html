@@ -850,6 +850,7 @@
             <button type="button" role="tab" aria-selected="false" data-tab="tabTransits">Transits</button>
             <button type="button" role="tab" aria-selected="false" data-tab="tabDetrend">Detrending</button>
             <button type="button" role="tab" aria-selected="false" data-tab="tabMore">More signals</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="tabStar">Star and planets</button>
           </div>
           <div id="tabChecks" role="tabpanel"><div id="reportCard"></div></div>
           <div id="tabTransits" role="tabpanel" hidden>
@@ -858,6 +859,7 @@
             <div id="transitGrid"></div>
           </div>
           <div id="tabMore" role="tabpanel" hidden><div id="moreSignals"></div></div>
+          <div id="tabStar" role="tabpanel" hidden><div id="starPanel"></div></div>
           <div id="tabDetrend" role="tabpanel" hidden>
             <div id="spikeList" class="cap"></div>
             <p class="cap">Dots are the normalized data. The line is the baseline that was removed.</p>
@@ -1124,8 +1126,8 @@
           type: "scatter",
           data: { datasets },
           options: { responsive: true, maintainAspectRatio: false, animation: false,
-            plugins: { legend: { display: false } },
-            scales: { x: { type: "linear", min, max, ticks: { color: "#b0ada9" } }, y: { ticks: { color: "#b0ada9" } } } }
+            plugins: { legend: { display: false }, tooltip: { enabled: key === "trend" } },
+            scales: { x: { type: "linear", min: key === "trend" ? min : -Math.ceil(Math.max(-min, max)), max: key === "trend" ? max : Math.ceil(Math.max(-min, max)), ticks: { color: "#b0ada9" } }, y: { ticks: { color: "#b0ada9" } } } }
         });
       };
       const dots = (pts) => ({ data: pts, pointRadius: 1.5, backgroundColor: "rgba(176,173,169,0.5)" });
@@ -1165,14 +1167,15 @@
         const m = s.model_fit && s.model_fit.constrained ? s.model_fit : null;
         box.innerHTML = `<p class="cap">Signal ${n + 2}: <b>${escapeHtml(s.status)}</b>. A lead, not a detection. Centroid is not checked.</p>
           <div class="fit" style="margin:0 0 16px;border:0;padding:0;">${stat("Period (d)", s.period.toFixed(4))}${stat("Depth (ppm)", (s.depth * 1e6).toFixed(0))}${stat("Signal to noise", s.snr.toFixed(1))}${stat("Transits", s.transits.length)}${m ? stat("Rp/R*", m.rp.toFixed(4)) + stat("Impact b", m.b.toFixed(2)) : ""}</div>
-          <div class="checks">${s.checks.map((c) => `<div class="check" style="--c:${tone[c.status] || "#a6a5a2"}"><span>${escapeHtml(c.name)}</span><b>${escapeHtml(c.status)}</b></div>`).join("")}</div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px;"></div>`;
+          <div class="checks">${s.checks.map((c) => `<div class="check" style="--c:${tone[c.status] || "#a6a5a2"}"><span>${escapeHtml(c.name)}</span><b>${escapeHtml(c.status.charAt(0).toUpperCase() + c.status.slice(1))}</b></div>`).join("")}</div>
+          <details style="margin-top:14px;"><summary style="cursor:pointer;">Show ${s.transits.length} individual transits</summary><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px;"></div></details>`;
+        box.querySelector("details").addEventListener("toggle", () => Object.values(charts).forEach((c) => c && c.resize()));
         more.appendChild(box);
         s.transits.forEach((t, i) => {
           if (!t.x) return;
           const cell = document.createElement("div");
           cell.innerHTML = `<span class="cap">BTJD ${t.mid_time.toFixed(2)}: ${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)} ppm</span><div style="height:150px;"><canvas></canvas></div>`;
-          box.lastElementChild.appendChild(cell);
+          box.querySelector("details > div").appendChild(cell);
           const sets = [dots(t.x.map((x, j) => ({ x, y: t.y[j] })))];
           if (m && m.curve) sets.unshift(line(m.curve.x.map((x, j) => ({ x, y: m.curve.y[j] }))));
           sets.unshift(means(t.x, t.y));
@@ -1316,6 +1319,19 @@
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
       document.getElementById("transitTable").innerHTML = rows
         ? `<table class="ttable"><tr><th>Mid-time (BTJD)</th><th>Depth (ppm)</th><th>Points</th></tr>${rows}</table>` : "";
+
+      const num = (v, d) => v == null ? "n/a" : v.toFixed(d);
+      const st = run.star;
+      const starRows = st ? [["Radius (Sun = 1)", "rad", 3], ["Mass (Sun = 1)", "mass", 3], ["Temperature (K)", "Teff", 0],
+        ["Luminosity (Sun = 1)", "lum", 4], ["Surface gravity (log g)", "logg", 2], ["Metallicity [M/H]", "MH", 2]]
+        .map(([label, k, d]) => `<tr><td>${label}</td><td>${num(st[k].value, d)}</td><td>${num(st[k].error, d)}</td></tr>`).join("") : "";
+      const planetRows = (run.planets || []).map((p) =>
+        `<tr><td>${escapeHtml(p.label)}${p.from_model ? "" : " (rough)"}</td><td>${num(p.radius, 2)}${p.radius_error == null ? "" : " ± " + p.radius_error.toFixed(2)}</td><td>${num(p.a_au, 4)}</td><td>${num(p.insolation, 2)}</td><td>${num(p.teq, 0)}</td></tr>`).join("");
+      document.getElementById("starPanel").innerHTML = st
+        ? `<table class="ttable"><tr><th>Star</th><th>Value</th><th>Error</th></tr>${starRows}</table>
+           <table class="ttable"><tr><th>Signal</th><th>Radius (Earth = 1)</th><th>Distance (AU)</th><th>Starlight (Earth = 1)</th><th>Temperature (K)</th></tr>${planetRows}</table>
+           <p class="cap">${escapeHtml(st.source)}. Temperature assumes no reflected light and no atmosphere. "Rough" radii come from depth alone.</p>`
+        : '<p class="cap">No catalogue data for this star in this run.</p>';
 
       const sp = run.baseline_spikes || [];
       document.getElementById("spikeList").textContent = sp.length
