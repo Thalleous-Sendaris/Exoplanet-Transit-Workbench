@@ -797,12 +797,13 @@
           </div>
           <button id="runBtn" class="btn primary run-btn" onclick="runAnalysis()">Analyze</button>
         </div>
-        <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
+        <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <input id="tpfCheckbox" type="checkbox" style="height: auto; width: auto;" />
-          <label for="tpfCheckbox" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted);">
+          <label for="tpfCheckbox" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">
             Include TPF centroid check (slower, pixel-level EB screen)
           </label>
-          <label style="margin-left: 14px; text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted);"><input id="searchMore" type="checkbox" /> Search for more planets (much slower)</label>
+          <input id="searchMore" type="checkbox" style="height: auto; width: auto; margin-left: 14px;" />
+          <label for="searchMore" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">Search for more planets (much slower)</label>
         </div>
         <div id="statusText" class="status-line" role="status" aria-live="polite"></div>
       </div>
