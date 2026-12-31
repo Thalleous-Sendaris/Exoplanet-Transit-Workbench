@@ -802,6 +802,7 @@
           <label for="tpfCheckbox" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted);">
             Include TPF centroid check (slower, pixel-level EB screen)
           </label>
+          <label style="margin-left: 14px; text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted);"><input id="searchMore" type="checkbox" /> Search for more planets (much slower)</label>
         </div>
         <div id="statusText" class="status-line" role="status" aria-live="polite"></div>
       </div>
@@ -1209,7 +1210,7 @@
       });
 
       const more = document.getElementById("moreSignals");
-      more.innerHTML = (data.extra_signals || []).length ? "" : '<p class="cap">No further search for this run.</p>';
+      more.innerHTML = (data.extra_signals || []).length ? "" : '<p class="cap">Not searched. Tick "Search for more planets" and analyze again.</p>';
       const tone = { passed: "#9fc7a4", failed: "#e08a80", inconclusive: "#d9bc7a" };
       const stat = (label, value) => `<div><span>${label}</span><strong>${value}</strong></div>`;
       (data.extra_signals || []).forEach((s, n) => {
@@ -1479,10 +1480,19 @@
         const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target, period_min: pmin, period_max: pmax, include_tpf: includeTpf, max_sectors: parseInt(document.getElementById("sectorsInput").value, 10) || 4 }),
+          body: JSON.stringify({ target, period_min: pmin, period_max: pmax, include_tpf: includeTpf, search_more: document.getElementById("searchMore").checked, max_sectors: parseInt(document.getElementById("sectorsInput").value, 10) || 4 }),
         });
 
-        const data = await res.json();
+        const text = await res.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch (e) {
+          const hint = [502, 503, 504].includes(res.status)
+            ? "The server timed out or restarted. Try fewer sectors and leave the pixel-level check off."
+            : "Check the server log for the cause.";
+          throw new Error(`Server error ${res.status}. ${hint}`);
+        }
         if (!res.ok) throw new Error(data.detail || "Analysis failed");
 
         const elapsed = performance.now() - startedAt;

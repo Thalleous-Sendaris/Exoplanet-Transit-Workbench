@@ -39,6 +39,7 @@ class AnalyzeRequest(BaseModel):
     period_max: float = 10.0
     include_tpf: bool = False
     max_sectors: int = Field(4, ge=1, le=8)
+    search_more: bool = False
     force_refresh: bool = False
 
 
@@ -93,7 +94,7 @@ def analyze(req: AnalyzeRequest):
 
     target_clean = req.target.strip()
     cache_key = (
-        f"v20|{req.max_sectors}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
+        f"v21|{req.max_sectors}|{req.search_more}|{target_clean.lower()}|{req.period_min}|{req.period_max}|{int(req.include_tpf)}"
     )
 
     if not req.force_refresh:
@@ -108,6 +109,7 @@ def analyze(req: AnalyzeRequest):
             period_max=req.period_max,
             include_tpf=req.include_tpf,
             max_sectors=req.max_sectors,
+            search_more=req.search_more,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

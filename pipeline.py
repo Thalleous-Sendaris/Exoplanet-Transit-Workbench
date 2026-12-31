@@ -417,7 +417,7 @@ def _next_signal(found, periods, raw_lc, window):
     t, f = flatten(found)
     lc = lk.LightCurve(time=t, flux=f, flux_err=np.ones(t.size))
     wide = _uniform_errors(_bin_for_search(lc)).to_periodogram(
-        method="bls", period=periods, frequency_factor=1e9)
+        method="bls", period=periods, frequency_factor=1e9, oversample=3)
     best = float(wide.period_at_max_power.value)
     near = np.linspace(max(periods[0], best * 0.998), min(periods[-1], best * 1.002), 201)
     fine = lc.to_periodogram(method="bls", period=near, frequency_factor=1e9)
@@ -959,6 +959,7 @@ def analyze_target(
     bin_size: float = 0.01,
     include_tpf: bool = True,
     max_sectors: int = 4,
+    search_more: bool = False,
 ) -> TransitResult:
     import time
     t_start = time.perf_counter()
@@ -1001,7 +1002,7 @@ def analyze_target(
         period_min, period_max, float(np.ptp(raw_time)), num_periods
     )
     coarse_lc = _uniform_errors(coarse_lc)
-    bls_1 = _uniform_errors(_bin_for_search(coarse_lc)).to_periodogram(method="bls", period=periods, frequency_factor=1e9)
+    bls_1 = _uniform_errors(_bin_for_search(coarse_lc)).to_periodogram(method="bls", period=periods, frequency_factor=1e9, oversample=3)
 
     p1 = float(bls_1.period_at_max_power.value)
     t0_1 = float(bls_1.transit_time_at_max_power.value)
@@ -1020,7 +1021,7 @@ def analyze_target(
 
     clean_lc = _uniform_errors(clean_lc)
     bls_2 = _uniform_errors(_bin_for_search(clean_lc)).to_periodogram(
-        method="bls", period=periods, frequency_factor=1e9  # only sizes lightkurve's unused default grid
+        method="bls", period=periods, frequency_factor=1e9, oversample=3
     )
     # Refine the winner on the unbinned data
     best = float(bls_2.period_at_max_power.value)
@@ -1246,7 +1247,7 @@ def analyze_target(
         base = base[np.isfinite(base)]
         row["baseline_ppm"] = float(np.ptp(base) * 1e6) if base.size else None
     extra_signals = []
-    if not single_transit:
+    if search_more and not single_transit:
         upper = max(period_max, min(50.0, float(np.ptp(raw_time)) / 3))
         wider, _ = _period_grid(period_min, upper, float(np.ptp(raw_time)), num_periods)
         found = [(p2, t0_2, dur_2)]
