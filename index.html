@@ -849,6 +849,7 @@
             <button type="button" role="tab" aria-selected="true" data-tab="tabChecks">Reliability</button>
             <button type="button" role="tab" aria-selected="false" data-tab="tabTransits">Transits</button>
             <button type="button" role="tab" aria-selected="false" data-tab="tabDetrend">Detrending</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="tabMore">More signals</button>
           </div>
           <div id="tabChecks" role="tabpanel"><div id="reportCard"></div></div>
           <div id="tabTransits" role="tabpanel" hidden>
@@ -856,7 +857,9 @@
             <p class="cap">Each transit in hours from its middle. The line is the fitted model.</p>
             <div id="transitGrid"></div>
           </div>
+          <div id="tabMore" role="tabpanel" hidden><div id="moreSignals"></div></div>
           <div id="tabDetrend" role="tabpanel" hidden>
+            <div id="spikeList" class="cap"></div>
             <p class="cap">Dots are the normalized data. The line is the baseline that was removed.</p>
             <div style="height:300px;"><canvas id="trendCanvas"></canvas></div>
           </div>
@@ -1278,6 +1281,17 @@
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
       document.getElementById("transitTable").innerHTML = rows
         ? `<table class="ttable"><tr><th>Mid-time (BTJD)</th><th>Depth (ppm)</th><th>Points</th></tr>${rows}</table>` : "";
+
+      const s2 = run.second_signal;
+      const item = (label, value) => `<div><span>${label}</span><strong>${value}</strong></div>`;
+      document.getElementById("moreSignals").innerHTML = s2
+        ? `<p class="cap">Strongest signal left after masking the first one: <b>${escapeHtml(s2.status)}</b>. This is a lead, not a detection.</p>
+           <div class="fit">${item("Period (d)", s2.period.toFixed(4))}${item("Depth (ppm)", (s2.depth * 1e6).toFixed(0))}${item("Signal to noise", s2.snr.toFixed(1))}${item("Transits", s2.transits)}${item("First transit fit (BTJD)", s2.t0.toFixed(3))}</div>`
+        : '<p class="cap">No second search for this run.</p>';
+      const sp = run.baseline_spikes || [];
+      document.getElementById("spikeList").textContent = sp.length
+        ? "Sharp baseline jumps (BTJD, ppm): " + sp.map((x) => `${x.time.toFixed(2)} (${x.ppm.toFixed(0)})`).join(", ")
+        : "No sharp baseline jumps listed.";
 
       showView("analysis");
       renderAnalysisCharts(run);

@@ -83,6 +83,8 @@ class TransitResult:
     transits: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     model_fit: dict | None = None
+    second_signal: dict | None = None
+    baseline_spikes: list = field(default_factory=list)
     trend_flux: np.ndarray | None = None
 
 def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
@@ -254,6 +256,55 @@ def _fit_transit(time, flux, period, t0, duration, depth, prior=None):
     return {"curve": curve, "rp": float(best[0]), "rp_err": float(err[0]), "b": float(best[1]), "b_err": float(err[1]),
             "a_rs": float(best[2]), "a_rs_err": float(err[2]),
             "constrained": bool(err[1] < 0.3), "used_stellar_prior": prior is not None}
+
+
+def _second_signal(time, flux, period, t0, duration, periods, raw_lc, window):
+    """Mask the strongest signal's transits and search what is left."""
+    phase = (time - t0 + 0.5 * period) % period - 0.5 * period
+    keep = np.abs(phase) > duration
+    t, f = time[keep], flux[keep]
+    lc = lk.LightCurve(time=t, flux=f, flux_err=np.ones(t.size))
+    wide = _uniform_errors(_bin_for_search(lc)).to_periodogram(
+        method="bls", period=periods, frequency_factor=1e9)
+    best = float(wide.period_at_max_power.value)
+    near = np.linspace(max(periods[0], best * 0.998), min(periods[-1], best * 1.002), 201)
+    fine = lc.to_periodogram(method="bls", period=near, frequency_factor=1e9)
+    p = float(fine.period_at_max_power.value)
+    start = float(fine.transit_time_at_max_power.value)
+    dur = float(fine.duration_at_max_power.value)
+    # Flatten again with both signals protected, so smoothing does not eat the shallow one
+    raw_t = np.asarray(raw_lc.time.value, dtype=float)
+    near_first = np.abs((raw_t - t0 + 0.5 * period) % period - 0.5 * period) <= duration
+    near_second = np.abs((raw_t - start + 0.5 * p) % p - 0.5 * p) <= 0.75 * dur
+    flat = raw_lc.flatten(window_length=window, mask=near_first | near_second)
+    flat_f = np.asarray(flat.flux.value, dtype=float)
+    use = ~near_first & np.isfinite(flat_f) & (flat_f < 1 + 5 * np.nanstd(flat_f))
+    t, f = raw_t[use], flat_f[use]
+    rows = _transit_table(t, f, p, start, dur)
+    if not rows:
+        return None
+    points = np.array([r["points"] for r in rows])
+    depth = float(np.average([r["depth"] for r in rows], weights=points))
+    sigma = 1.4826 * float(np.median(np.abs(f - np.median(f))))
+    snr = depth / sigma * float(np.sqrt(points.sum()))
+    related = any(abs(p / period / k - 1) < 0.01 for k in (1 / 3, 0.5, 1, 2, 3))
+    status = ("alias of first signal" if related
+              else "worth following up" if snr >= 8 and len(rows) >= 3 else "not significant")
+    return {"period": p, "t0": start, "depth": depth, "snr": snr, "transits": len(rows), "status": status}
+
+
+def _baseline_spikes(time, trend):
+    """Largest sharp excursions of the removed baseline."""
+    ok = np.isfinite(trend)
+    t, d = time[ok], trend[ok] - np.nanmedian(trend)
+    limit = 6 * 1.4826 * float(np.median(np.abs(d)))
+    found = []
+    for i in np.argsort(-np.abs(d)):
+        if abs(d[i]) <= limit or len(found) == 5:
+            break
+        if all(abs(t[i] - s["time"]) > 0.5 for s in found):
+            found.append({"time": float(t[i]), "ppm": float(d[i] * 1e6)})
+    return found
 
 
 def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
@@ -992,6 +1043,10 @@ def analyze_target(
         base = trend[np.abs(raw_time - row["mid_time"]) <= 2.5 * dur_2]
         base = base[np.isfinite(base)]
         row["baseline_ppm"] = float(np.ptp(base) * 1e6) if base.size else None
+    second = None
+    if not single_transit:
+        second = _second_signal(clean_time_arr, clean_flux_arr, p2, t0_2, dur_2, periods, raw_lc, window_length)
+    spikes = _baseline_spikes(raw_time, trend)
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
         target=target,
@@ -1041,6 +1096,8 @@ def analyze_target(
         transits=transits,
         checks=checks,
         model_fit=model_fit,
+        second_signal=second,
+        baseline_spikes=spikes,
         trend_flux=trend,
     )
     
