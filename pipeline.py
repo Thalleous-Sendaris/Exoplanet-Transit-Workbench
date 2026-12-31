@@ -83,7 +83,7 @@ class TransitResult:
     transits: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     model_fit: dict | None = None
-    second_signal: dict | None = None
+    extra_signals: list = field(default_factory=list)
     baseline_spikes: list = field(default_factory=list)
     trend_flux: np.ndarray | None = None
 
@@ -258,11 +258,25 @@ def _fit_transit(time, flux, period, t0, duration, depth, prior=None):
             "constrained": bool(err[1] < 0.3), "used_stellar_prior": prior is not None}
 
 
-def _second_signal(time, flux, period, t0, duration, periods, raw_lc, window):
-    """Mask the strongest signal's transits and search what is left."""
-    phase = (time - t0 + 0.5 * period) % period - 0.5 * period
-    keep = np.abs(phase) > duration
-    t, f = time[keep], flux[keep]
+def _phase(t, period, t0):
+    return (t - t0 + 0.5 * period) % period - 0.5 * period
+
+
+def _next_signal(found, periods, raw_lc, window):
+    """Mask every signal already found, search what is left, and vet the winner."""
+    raw_t = np.asarray(raw_lc.time.value, dtype=float)
+
+    def flatten(protect):
+        mask = np.zeros(raw_t.size, dtype=bool)
+        for per, start, width in protect:
+            mask |= np.abs(_phase(raw_t, per, start)) <= width
+        flat = np.asarray(raw_lc.flatten(window_length=window, mask=mask).flux.value, dtype=float)
+        use = np.isfinite(flat) & (flat < 1 + 5 * np.nanstd(flat))
+        for per, start, width in found:
+            use &= np.abs(_phase(raw_t, per, start)) > width
+        return raw_t[use], flat[use]
+
+    t, f = flatten(found)
     lc = lk.LightCurve(time=t, flux=f, flux_err=np.ones(t.size))
     wide = _uniform_errors(_bin_for_search(lc)).to_periodogram(
         method="bls", period=periods, frequency_factor=1e9)
@@ -272,25 +286,47 @@ def _second_signal(time, flux, period, t0, duration, periods, raw_lc, window):
     p = float(fine.period_at_max_power.value)
     start = float(fine.transit_time_at_max_power.value)
     dur = float(fine.duration_at_max_power.value)
-    # Flatten again with both signals protected, so smoothing does not eat the shallow one
-    raw_t = np.asarray(raw_lc.time.value, dtype=float)
-    near_first = np.abs((raw_t - t0 + 0.5 * period) % period - 0.5 * period) <= duration
-    near_second = np.abs((raw_t - start + 0.5 * p) % p - 0.5 * p) <= 0.75 * dur
-    flat = raw_lc.flatten(window_length=window, mask=near_first | near_second)
-    flat_f = np.asarray(flat.flux.value, dtype=float)
-    use = ~near_first & np.isfinite(flat_f) & (flat_f < 1 + 5 * np.nanstd(flat_f))
-    t, f = raw_t[use], flat_f[use]
+    # Flatten again with the candidate protected too, so smoothing does not eat it
+    t, f = flatten(found + [(p, start, 0.75 * dur)])
     rows = _transit_table(t, f, p, start, dur)
     if not rows:
         return None
-    points = np.array([r["points"] for r in rows])
-    depth = float(np.average([r["depth"] for r in rows], weights=points))
+
+    def mean(items):
+        w = np.array([1 / r["error"] ** 2 for r in items])
+        return float(np.average([r["depth"] for r in items], weights=w)), float(w.sum() ** -0.5)
+
+    depth = mean(rows)[0]
     sigma = 1.4826 * float(np.median(np.abs(f - np.median(f))))
-    snr = depth / sigma * float(np.sqrt(points.sum()))
-    related = any(abs(p / period / k - 1) < 0.01 for k in (1 / 3, 0.5, 1, 2, 3))
-    status = ("alias of first signal" if related
+    snr = depth / sigma * float(np.sqrt(sum(r["points"] for r in rows)))
+    parity = [int(np.rint((r["mid_time"] - start) / p)) % 2 for r in rows]
+    even = [r for r, k in zip(rows, parity) if k == 0]
+    odd = [r for r, k in zip(rows, parity) if k == 1]
+    ratio = ratio_sigma = None
+    if even and odd:
+        (do, eo), (de, ee) = mean(odd), mean(even)
+        if de > 0:
+            ratio, ratio_sigma = do / de, abs(do - de) / float(np.hypot(eo, ee))
+    half = _transit_table(t, f, p, start + p / 2, dur)
+    secondary = mean(half)[0] / depth if half and depth > 0 else None
+    if secondary is not None and secondary <= 0:
+        secondary = None
+    checks = _reliability(rows, snr, ratio, ratio_sigma, secondary, None)
+    related = any(abs(p / per / k - 1) < 0.01 for per, _, _ in found for k in (1 / 3, 0.5, 1, 2, 3))
+    failed = any(c["status"] == "failed" for c in checks)
+    status = ("alias of an earlier signal" if related
+              else "failed a check" if failed and snr >= 8
               else "worth following up" if snr >= 8 and len(rows) >= 3 else "not significant")
-    return {"period": p, "t0": start, "depth": depth, "snr": snr, "transits": len(rows), "status": status}
+    fit = None
+    if status == "worth following up":
+        fit = _fit_transit(t, f, p, start, dur, depth,
+                           prior=_stellar_a_rs(raw_lc.meta.get("TICID"), p))
+    for r in rows:
+        dt = t - r["mid_time"]
+        keep = np.abs(dt) <= 2.5 * dur
+        r["x"], r["y"] = np.round(dt[keep] * 24, 4).tolist(), np.round(f[keep], 6).tolist()
+    return {"period": p, "t0": start, "duration": dur, "depth": depth, "snr": snr, "status": status,
+            "checks": checks, "model_fit": fit, "transits": rows}
 
 
 def _baseline_spikes(time, trend):
@@ -1043,9 +1079,17 @@ def analyze_target(
         base = trend[np.abs(raw_time - row["mid_time"]) <= 2.5 * dur_2]
         base = base[np.isfinite(base)]
         row["baseline_ppm"] = float(np.ptp(base) * 1e6) if base.size else None
-    second = None
+    extra_signals = []
     if not single_transit:
-        second = _second_signal(clean_time_arr, clean_flux_arr, p2, t0_2, dur_2, periods, raw_lc, window_length)
+        upper = max(period_max, min(50.0, float(np.ptp(raw_time)) / 3))
+        wider, _ = _period_grid(period_min, upper, float(np.ptp(raw_time)), num_periods)
+        found = [(p2, t0_2, dur_2)]
+        for _ in range(2):
+            signal = _next_signal(found, wider, raw_lc, window_length)
+            if signal is None:
+                break
+            extra_signals.append(signal)
+            found.append((signal["period"], signal["t0"], 0.75 * signal["duration"]))
     spikes = _baseline_spikes(raw_time, trend)
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     return TransitResult(
@@ -1096,7 +1140,7 @@ def analyze_target(
         transits=transits,
         checks=checks,
         model_fit=model_fit,
-        second_signal=second,
+        extra_signals=extra_signals,
         baseline_spikes=spikes,
         trend_flux=trend,
     )
