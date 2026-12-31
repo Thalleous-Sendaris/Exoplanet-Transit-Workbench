@@ -1216,7 +1216,7 @@
         const box = document.createElement("div");
         box.style.marginBottom = "34px";
         const m = s.model_fit && s.model_fit.constrained ? s.model_fit : null;
-        box.innerHTML = `<p class="cap">Signal ${n + 2}: <b>${escapeHtml(s.status)}</b>. A lead, not a detection. Centroid is not checked.</p>
+        box.innerHTML = `<p class="cap">Signal ${n + 2}: <b>${escapeHtml(s.status)}</b>. A lead, not a detection. The centroid test runs on signal 1 only.</p>
           <div class="fit" style="margin:0 0 16px;border:0;padding:0;">${stat("Period (d)", s.period.toFixed(4))}${stat("Depth (ppm)", (s.depth * 1e6).toFixed(0))}${stat("Signal to noise", s.snr.toFixed(1))}${stat("Transits", s.transits.length)}${m ? stat("Rp/R*", m.rp.toFixed(4)) + stat("Impact b", m.b.toFixed(2)) : ""}</div>
           <div class="checks">${s.checks.map((c) => `<div class="check" style="--c:${tone[c.status] || "#a6a5a2"}"><span>${escapeHtml(c.name)}</span><b>${escapeHtml(c.status.charAt(0).toUpperCase() + c.status.slice(1))}</b></div>`).join("")}</div>
           <details style="margin-top:14px;"><summary style="cursor:pointer;">Show ${s.transits.length} individual transits</summary><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px;"></div></details>`;

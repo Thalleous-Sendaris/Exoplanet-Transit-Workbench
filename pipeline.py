@@ -2,6 +2,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TypedDict
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import lightkurve as lk
 
 
@@ -132,15 +134,23 @@ def _load_sectors(target: str, max_sectors: int):
         rows.setdefault(int(sector), i)
 
     times, fluxes, errors, used, warnings = [], [], [], [], []
-    for sector in sorted(rows)[:max_sectors]:
+    wanted = sorted(rows)[:max_sectors]
+
+    def fetch(sector):
         try:
-            lc = search[rows[sector]].download().remove_nans().normalize()
+            return search[rows[sector]].download().remove_nans().normalize(), None
+        except Exception as exc:
+            return None, exc
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for sector, (lc, problem) in zip(wanted, pool.map(fetch, wanted)):
+            if lc is None:
+                warnings.append(f"Sector {sector} could not be loaded: {problem}")
+                continue
             times.append(np.asarray(lc.time.value, dtype=float))
             fluxes.append(np.asarray(lc.flux.value, dtype=float))
             errors.append(np.asarray(lc.flux_err.value, dtype=float))
             used.append(sector)
-        except Exception as exc:
-            warnings.append(f"Sector {sector} could not be loaded: {exc}")
 
     if not used:
         raise ValueError(f"Unable to download any TESS light curve for '{target}'.")
@@ -159,11 +169,10 @@ def _load_sectors(target: str, max_sectors: int):
 
 
 def _period_grid(period_min, period_max, baseline, minimum, cap=60000):
-    """Uniform in frequency, fine enough that long baselines do not skip narrow peaks."""
-    shortest_duration = 0.05
-    needed = int(np.ceil((1 / period_min - 1 / period_max) * 2 * baseline * period_max / shortest_duration))
+    """Steps proportional to the period: the same timing accuracy everywhere, with far fewer trials."""
+    needed = int(np.ceil(np.log(period_max / period_min) * 2 * baseline / 0.05))
     n = max(minimum, min(needed, cap))
-    periods = 1.0 / np.linspace(1 / period_min, 1 / period_max, n)
+    periods = np.geomspace(period_min, period_max, n)
     periods[0], periods[-1] = period_min, period_max
     return periods, needed > cap
 
@@ -273,11 +282,16 @@ def _aperture_test(target, sectors, period, t0, duration, window):
     return out
 
 
+@lru_cache(maxsize=32)
+def _tic_row(ticid):
+    from astroquery.mast import Catalogs
+    return Catalogs.query_criteria(catalog="Tic", ID=ticid)[0]
+
+
 def _stellar_properties(ticid):
     """Catalogue values with errors. Missing values stay missing: nothing is assumed."""
     try:
-        from astroquery.mast import Catalogs
-        row = Catalogs.query_criteria(catalog="Tic", ID=int(ticid))[0]
+        row = _tic_row(int(ticid))
     except Exception as exc:
         print(f"[star] catalogue unavailable: {exc}")
         return None
@@ -326,8 +340,7 @@ def _planet_properties(star, label, period, rp, rp_err, from_model):
 def _stellar_a_rs(ticid, period):
     """Expected a/R* and its error from the TESS Input Catalog mass and radius."""
     try:
-        from astroquery.mast import Catalogs
-        row = Catalogs.query_criteria(catalog="Tic", ID=int(ticid))[0]
+        row = _tic_row(int(ticid))
         mass, radius = float(row["mass"]), float(row["rad"])
         value = 4.2096 * mass ** (1 / 3) / radius * period ** (2 / 3)
         rel = np.hypot(float(row["e_mass"]) / mass / 3, float(row["e_rad"]) / radius)
