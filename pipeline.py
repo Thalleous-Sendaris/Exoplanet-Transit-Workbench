@@ -177,12 +177,35 @@ def _bin_for_search(lc, minutes=10):
     )
 
 
+def _error_scale(time, flux, period, t0, duration, sigma):
+    """Measure fake transits where none is expected: how much bigger is the real scatter?"""
+    order = np.argsort(time)
+    t, f = time[order], flux[order]
+    scores = []
+    for mid in np.linspace(t[0], t[-1], 1500):
+        if abs((mid - t0 + 0.5 * period) % period - 0.5 * period) < 3.5 * duration:
+            continue
+        edges = mid + duration * np.array([-3, -0.5, 0.5, 3])
+        a, b = np.searchsorted(t, edges[0]), np.searchsorted(t, edges[1])
+        c, d = np.searchsorted(t, edges[2], "right"), np.searchsorted(t, edges[3], "right")
+        n, nb, na = c - b, b - a, d - c
+        if n < 2 or nb < n / 2 or na < n / 2:
+            continue
+        depth = 0.5 * (f[a:b].mean() + f[c:d].mean()) - f[b:c].mean()
+        scores.append(depth / (sigma * np.sqrt(1 / n + 0.25 / nb + 0.25 / na)))
+    if len(scores) < 30:
+        return 1.0
+    scores = np.array(scores)
+    return max(1.0, 1.4826 * float(np.median(np.abs(scores - np.median(scores)))))
+
+
 def _transit_table(time, flux, period, t0, duration):
     """Depth of every transit against its own local baseline, from both sides."""
     phase = (time - t0 + 0.5 * period) % period - 0.5 * period
     inside = np.abs(phase) <= 0.5 * duration
     out = flux[~inside]
     sigma = 1.4826 * float(np.median(np.abs(out - np.median(out))))
+    scale = _error_scale(time, flux, period, t0, duration, sigma)
     epochs = np.rint((time - t0) / period).astype(int)
     rows = []
     for e in np.unique(epochs[inside]):
@@ -194,7 +217,7 @@ def _transit_table(time, flux, period, t0, duration):
         if n < 2 or before.size < n / 2 or after.size < n / 2:
             continue
         base = 0.5 * float(before.mean() + after.mean())
-        error = sigma * float(np.sqrt(1 / n + 0.25 / before.size + 0.25 / after.size))
+        error = scale * sigma * float(np.sqrt(1 / n + 0.25 / before.size + 0.25 / after.size))
         rows.append({"mid_time": float(t0 + e * period), "depth": base - float(flux[sel].mean()),
                      "error": error, "points": n})
     return rows
@@ -301,9 +324,8 @@ def _next_signal(found, periods, raw_lc, window):
         w = np.array([1 / r["error"] ** 2 for r in items])
         return float(np.average([r["depth"] for r in items], weights=w)), float(w.sum() ** -0.5)
 
-    depth = mean(rows)[0]
-    sigma = 1.4826 * float(np.median(np.abs(f - np.median(f))))
-    snr = depth / sigma * float(np.sqrt(sum(r["points"] for r in rows)))
+    depth, depth_error = mean(rows)
+    snr = depth / depth_error
     parity = [int(np.rint((r["mid_time"] - start) / p)) % 2 for r in rows]
     even = [r for r, k in zip(rows, parity) if k == 0]
     odd = [r for r, k in zip(rows, parity) if k == 1]
@@ -1094,7 +1116,7 @@ def analyze_target(
         upper = max(period_max, min(50.0, float(np.ptp(raw_time)) / 3))
         wider, _ = _period_grid(period_min, upper, float(np.ptp(raw_time)), num_periods)
         found = [(p2, t0_2, dur_2)]
-        for _ in range(2):
+        for _ in range(3):
             signal = _next_signal(found, wider, raw_lc, window_length)
             if signal is None:
                 break
