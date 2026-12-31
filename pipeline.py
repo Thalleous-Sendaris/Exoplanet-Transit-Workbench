@@ -83,6 +83,7 @@ class TransitResult:
     transits: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     model_fit: dict | None = None
+    aperture: dict | None = None
     star: dict | None = None
     planets: list = field(default_factory=list)
     extra_signals: list = field(default_factory=list)
@@ -225,6 +226,52 @@ def _transit_table(time, flux, period, t0, duration):
     return rows
 
 
+def _aperture_test(target, sectors, period, t0, duration, window):
+    """Transit depth in a small, standard and large pixel aperture."""
+    from scipy.ndimage import binary_dilation
+    rows = {"small": [], "standard": [], "large": []}
+    for sector in sectors[:4]:
+        try:
+            tpf = lk.search_targetpixelfile(
+                target, mission="TESS", author="SPOC", sector=sector, exptime=120)[0].download()
+            standard = np.asarray(tpf.pipeline_mask, dtype=bool)
+            bright = np.nanmedian(np.asarray(tpf.flux.value, dtype=float), axis=0)
+            order = np.argsort(np.where(standard, bright, -np.inf).ravel())[::-1]
+            small = np.zeros(standard.size, dtype=bool)
+            small[order[:max(1, int(standard.sum()) // 2)]] = True
+            masks = {"small": small.reshape(standard.shape), "standard": standard,
+                     "large": binary_dilation(standard)}
+            for name, mask in masks.items():
+                lc = tpf.to_lightcurve(aperture_mask=mask).remove_nans().normalize()
+                t = np.asarray(lc.time.value, dtype=float)
+                near = np.abs((t - t0 + 0.5 * period) % period - 0.5 * period) <= 0.75 * duration
+                flat = lc.flatten(window_length=window, mask=near)
+                f = np.asarray(flat.flux.value, dtype=float)
+                ok = np.isfinite(f) & (f < 1 + 5 * np.nanstd(f))
+                rows[name] += _transit_table(t[ok], f[ok], period, t0, duration)
+        except Exception as exc:
+            print(f"[aperture] sector {sector} skipped: {exc}")
+    if not all(rows.values()):
+        return None
+    out = {}
+    for name, items in rows.items():
+        w = np.array([1 / r["error"] ** 2 for r in items])
+        out[name] = {"depth": float(np.average([r["depth"] for r in items], weights=w)),
+                     "error": float(w.sum() ** -0.5)}
+    small, large = out["small"], out["large"]
+    combined = float(np.hypot(small["error"], large["error"]))
+    base = out["standard"]["depth"]
+    if base <= 5 * out["standard"]["error"]:
+        status = "inconclusive"
+    elif abs(large["depth"] - small["depth"]) > 3 * combined:
+        status = "failed"
+    else:
+        status = "passed"
+    out["status"] = status
+    out["detectable"] = 3 * combined / base if base > 0 else None
+    return out
+
+
 def _stellar_properties(ticid):
     """Catalogue values with errors. Missing values stay missing: nothing is assumed."""
     try:
@@ -254,7 +301,7 @@ def _planet_properties(star, label, period, rp, rp_err, from_model):
     get = lambda k: star[k]["value"]
     radius, mass, teff, lum = get("rad"), get("mass"), get("Teff"), get("lum")
     out = {"label": label, "from_model": from_model, "radius": None, "radius_error": None,
-           "a_au": None, "insolation": None, "teq": None}
+           "a_au": None, "insolation": None, "teq": None, "insolation_error": None, "teq_error": None}
     if radius:
         out["radius"] = rp * radius * 109.076
         if rp_err is not None and star["rad"]["error"] is not None:
@@ -264,8 +311,14 @@ def _planet_properties(star, label, period, rp, rp_err, from_model):
         out["a_au"] = a
         if lum:
             out["insolation"] = lum / a ** 2
+            if star["lum"]["error"] is not None:
+                out["insolation_error"] = out["insolation"] * float(np.hypot(
+                    star["lum"]["error"] / lum, 2 / 3 * (star["mass"]["error"] or 0) / mass))
         if teff and radius:
             out["teq"] = teff * float(np.sqrt(radius * 0.00465047 / (2 * a)))
+            if star["Teff"]["error"] is not None:
+                out["teq_error"] = out["teq"] * float(np.hypot(
+                    star["Teff"]["error"] / teff, 0.5 * (star["rad"]["error"] or 0) / radius))
     return out
 
 
@@ -1140,6 +1193,10 @@ def analyze_target(
         warnings.insert(0, f"Single transit at BTJD {t0_2:.4f}: the period is NOT measured. Add more sectors.")
     transits = _transit_table(clean_time_arr, clean_flux_arr, p2, t0_2, dur_2)
     checks = _reliability(transits, snr, odd_even, diagnostics["odd_even_sigma"], sec_ratio, shift_px)
+    aperture = None
+    if include_tpf and not single_transit:
+        aperture = _aperture_test(target, used_sectors, p2, t0_2, dur_2, window_length)
+    checks.append({"name": "Aperture depth", "status": aperture["status"] if aperture else "not evaluated"})
     if vetting_disposition == "PASS" and any(c["status"] != "passed" for c in checks):
         vetting_disposition = "REVIEW"
     model_fit = None if single_transit else _fit_transit(
@@ -1230,6 +1287,7 @@ def analyze_target(
         transits=transits,
         checks=checks,
         model_fit=model_fit,
+        aperture=aperture,
         star=star,
         planets=planets,
         extra_signals=extra_signals,

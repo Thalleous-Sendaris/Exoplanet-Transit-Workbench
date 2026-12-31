@@ -1314,7 +1314,14 @@
         : !m.constrained ? '<p class="cap" style="margin-top:18px;">Model fit unconstrained: the data cannot separate b from a/R*.</p>'
         : `<div class="fit">${stat("Radius ratio Rp/R*", m.rp, m.rp_err, 4)}${stat("Impact parameter b", m.b, m.b_err, 2)}${stat("Orbit size a/R*", m.a_rs, m.a_rs_err, 1)}</div>
            ${m.used_stellar_prior ? '<p class="cap" style="margin:12px 0 0;">a/R* is guided by the catalogue mass and radius of the star.</p>' : ""}`;
-      document.getElementById("reportCard").innerHTML = checks ? `<div class="checks">${checks}</div>${fit}` : '<p class="cap">Run the analysis again to get a reliability report.</p>';
+      const ap = run.aperture;
+      const ppm = (x) => (x * 1e6).toFixed(0);
+      const apertureHtml = ap
+        ? `<table class="ttable" style="margin-top:22px;"><tr><th>Aperture</th><th>Depth (ppm)</th></tr>${["small", "standard", "large"].map((k) =>
+            `<tr><td>${k}</td><td>${ppm(ap[k].depth)} ± ${ppm(ap[k].error)}</td></tr>`).join("")}</table>
+           <p class="cap">This test could notice a depth change of about ${ap.detectable == null ? "n/a" : (ap.detectable * 100).toFixed(0) + "%"} or more.</p>`
+        : '<p class="cap" style="margin-top:18px;">Aperture test not run. Tick the pixel-level check to include it.</p>';
+      document.getElementById("reportCard").innerHTML = checks ? `<div class="checks">${checks}</div>${fit}${apertureHtml}` : '<p class="cap">Run the analysis again to get a reliability report.</p>';
       const rows = (run.transits || []).map((t) =>
         `<tr><td>${t.mid_time.toFixed(3)}</td><td>${(t.depth * 1e6).toFixed(0)} ± ${(t.error * 1e6).toFixed(0)}</td><td>${t.points}</td></tr>`).join("");
       document.getElementById("transitTable").innerHTML = rows
@@ -1323,10 +1330,10 @@
       const num = (v, d) => v == null ? "n/a" : v.toFixed(d);
       const st = run.star;
       const starRows = st ? [["Radius (Sun = 1)", "rad", 3], ["Mass (Sun = 1)", "mass", 3], ["Temperature (K)", "Teff", 0],
-        ["Luminosity (Sun = 1)", "lum", 4], ["Surface gravity (log g)", "logg", 2], ["Metallicity [M/H]", "MH", 2]]
+        ["Luminosity (Sun = 1)", "lum", 4], ["Surface gravity (log g)", "logg", 3], ["Metallicity [M/H]", "MH", 2]]
         .map(([label, k, d]) => `<tr><td>${label}</td><td>${num(st[k].value, d)}</td><td>${num(st[k].error, d)}</td></tr>`).join("") : "";
       const planetRows = (run.planets || []).map((p) =>
-        `<tr><td>${escapeHtml(p.label)}${p.from_model ? "" : " (rough)"}</td><td>${num(p.radius, 2)}${p.radius_error == null ? "" : " ± " + p.radius_error.toFixed(2)}</td><td>${num(p.a_au, 4)}</td><td>${num(p.insolation, 2)}</td><td>${num(p.teq, 0)}</td></tr>`).join("");
+        `<tr><td>${escapeHtml(p.label)}${p.from_model ? "" : " (rough)"}</td><td>${num(p.radius, 2)}${p.radius_error == null ? "" : " ± " + p.radius_error.toFixed(2)}</td><td>${num(p.a_au, 4)}</td><td>${num(p.insolation, 2)}${p.insolation_error == null ? "" : " ± " + p.insolation_error.toFixed(2)}</td><td>${num(p.teq, 0)}${p.teq_error == null ? "" : " ± " + p.teq_error.toFixed(0)}</td></tr>`).join("");
       document.getElementById("starPanel").innerHTML = st
         ? `<table class="ttable"><tr><th>Star</th><th>Value</th><th>Error</th></tr>${starRows}</table>
            <table class="ttable"><tr><th>Signal</th><th>Radius (Earth = 1)</th><th>Distance (AU)</th><th>Starlight (Earth = 1)</th><th>Temperature (K)</th></tr>${planetRows}</table>
