@@ -1,3 +1,10 @@
+"""The science. analyze_target() is the entry point.
+
+Steps: load TESS sectors, remove slow brightness changes, search for repeating dips
+(box least squares), hide the dips and search again, then test the result and fit a
+transit model. Screening only: nothing here confirms a planet.
+Units: time in BTJD days, flux relative to 1, depth as a fraction.
+"""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TypedDict
@@ -7,6 +14,7 @@ import lightkurve as lk
 
 
 class VettingDiagnostics(TypedDict):
+    """Results of the checks on the light curve."""
     odd_even_ratio: float | None
     odd_even_sigma: float | None
     secondary_depth_ratio: float | None
@@ -27,6 +35,7 @@ class VettingDiagnostics(TypedDict):
 
 
 class TPFDiagnostics(TypedDict):
+    """Results of the checks on the image pixels."""
     centroid_shift_px: float | None
     neighbor_count_gaia: int | None
     dilution_frac_gaia: float | None
@@ -37,6 +46,7 @@ class TPFDiagnostics(TypedDict):
 
 @dataclass
 class TransitResult:
+    """Everything one analysis produces."""
     target: str
     period_days: float
     t0_btjd: float
@@ -93,6 +103,7 @@ class TransitResult:
     trend_flux: np.ndarray | None = None
 
 def _ratio_near(periods: np.ndarray, power_grid: np.ndarray, max_pow: float, target_p: float) -> float | None:
+    """Periodogram strength near a given period, relative to the peak."""
     if (
         periods.ndim != 1
         or power_grid.ndim != 1
@@ -277,6 +288,7 @@ def _aperture_test(target, sectors, period, t0, duration, window):
 
 @lru_cache(maxsize=32)
 def _tic_row(ticid):
+    """Fetch a star's TESS Input Catalog entry, remembered between calls."""
     from astroquery.mast import Catalogs
     return Catalogs.query_criteria(catalog="Tic", ID=ticid)[0]
 
@@ -290,6 +302,7 @@ def _stellar_properties(ticid):
         return None
 
     def value(key):
+        """Read one catalogue number, or None if missing."""
         try:
             x = float(row[key])
         except Exception:
@@ -360,6 +373,7 @@ def _fit_transit(time, flux, period, t0, duration, depth, prior=None):
     x, y = phase[keep], flux[keep]
 
     def model(x, rp, b, a, dt, base):
+        """Predicted brightness of the transit for one set of parameters."""
         m = batman.TransitParams()
         m.t0, m.per, m.rp, m.a = dt, period, rp, a
         m.inc = np.degrees(np.arccos(min(b / a, 1.0)))
@@ -370,6 +384,7 @@ def _fit_transit(time, flux, period, t0, duration, depth, prior=None):
     a0 = float(np.clip(period / (np.pi * duration), 3, 400))
     sigma = 1.4826 * float(np.median(np.abs(y - np.median(y))))
     def residuals(p):
+        """Difference between data and model, in units of the noise."""
         r = (y - model(x, *p)) / sigma
         return r if prior is None else np.append(r, (p[2] - prior[0]) / prior[1])
 
@@ -393,6 +408,7 @@ def _fit_transit(time, flux, period, t0, duration, depth, prior=None):
 
 
 def _phase(t, period, t0):
+    """Time from the nearest transit centre, in days."""
     return (t - t0 + 0.5 * period) % period - 0.5 * period
 
 
@@ -401,6 +417,7 @@ def _next_signal(found, periods, raw_lc, window):
     raw_t = np.asarray(raw_lc.time.value, dtype=float)
 
     def flatten(protect):
+        """Flatten with the given signals protected, then remove the ones already found."""
         mask = np.zeros(raw_t.size, dtype=bool)
         for per, start, width in protect:
             mask |= np.abs(_phase(raw_t, per, start)) <= width
@@ -431,6 +448,7 @@ def _next_signal(found, periods, raw_lc, window):
         return None
 
     def mean(items):
+        """Average depth weighted by each error."""
         w = np.array([1 / r["error"] ** 2 for r in items])
         return float(np.average([r["depth"] for r in items], weights=w)), float(w.sum() ** -0.5)
 
@@ -506,9 +524,11 @@ def _secondary(time, flux, period, t0, duration, depth):
 def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
     """Each check is passed, failed, inconclusive or not evaluated."""
     def check(name, status):
+        """One named outcome."""
         return {"name": name, "status": status}
 
     def verdict(value, ok):
+        """Passed, failed or not evaluated."""
         return "not evaluated" if value is None else "passed" if ok() else "failed"
 
     consistency = "not evaluated"
@@ -531,6 +551,7 @@ def _reliability(rows, snr, odd_even, oe_sigma, secondary, centroid):
 
 
 def _format_sector_label(sectors: object) -> str | None:
+    """Human-readable list of the sectors used."""
     if sectors is None:
         return None
 
@@ -546,6 +567,7 @@ def _format_sector_label(sectors: object) -> str | None:
 
 
 def _first_sector(sectors: object) -> int | None:
+    """First sector number from a value or list."""
     if sectors is None:
         return None
 
@@ -561,6 +583,7 @@ def _first_sector(sectors: object) -> int | None:
 _GAIA_CACHE: dict[tuple[float, float, float, float], tuple[int | None, float | None, str | None]] = {}
 
 def _run_gaia_query(gaia, adql: str):
+    """Ask the Gaia archive for stars near a position."""
     try:
         return gaia.launch_job_async(adql).get_results()
     except Exception:
@@ -640,6 +663,7 @@ def compute_tpf_diagnostics(
     duration: float,
     sector: object = None,
 ) -> TPFDiagnostics:
+    """Check whether the light's centre moves during transit."""
     result: TPFDiagnostics = {
         "centroid_shift_px": None,
         "neighbor_count_gaia": None,
@@ -723,6 +747,7 @@ def compute_vetting_diagnostics(
     period_max: float,
     sectors: object = None,
 ) -> VettingDiagnostics:
+    """Depth, odd/even, secondary and noise measurements."""
     times = np.asarray(time, dtype=float)
     fluxes = np.asarray(flux, dtype=float)
     if times.ndim != 1 or fluxes.ndim != 1 or times.size != fluxes.size:
@@ -889,6 +914,7 @@ def compute_vetting_summary(
     centroid_shift_px: float | None,
     dilution_frac_gaia: float | None,
 ) -> tuple[int, str]:
+    """Turn the measurements into a score and a label."""
     score = 100
     hard_flags = 0
 
@@ -961,6 +987,7 @@ def analyze_target(
     max_sectors: int = 4,
     search_more: bool = False,
 ) -> TransitResult:
+    """Full pipeline: load sectors, flatten, search twice, vet, fit and summarise."""
     import time
     t_start = time.perf_counter()
     if not target.strip():

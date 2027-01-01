@@ -1,3 +1,4 @@
+"""Optional result cache in Supabase. The service key must stay on the server."""
 from __future__ import annotations
 import json
 import os
@@ -5,6 +6,7 @@ import requests
 
 
 def _config() -> tuple[str, str] | None:
+    """Read the database settings; None means caching is off."""
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
@@ -14,6 +16,7 @@ def _config() -> tuple[str, str] | None:
 
 
 def get_cached_run(cache_key: str) -> dict | None:
+    """Return a stored result for this request, if any."""
     cfg = _config()
     if not cfg:
         return None
@@ -48,6 +51,7 @@ def save_cached_run(
     include_tpf: bool,
     payload: dict,
 ) -> None:
+    """Store a finished result for later identical requests."""
     cfg = _config()
     if not cfg:
         return
@@ -85,6 +89,7 @@ def save_cached_run(
 
 
 def list_recent_runs(limit: int = 20) -> list[dict]:
+    """Return summaries of the latest stored runs."""
     cfg = _config()
     if not cfg:
         return []

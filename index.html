@@ -1,4 +1,11 @@
 <!doctype html>
+<!--
+  Exoplanet Transit Workbench: the whole user interface in one file.
+  Order: styles, page sections (home and analysis), then the script.
+  The script sends the form to /api/analyze, draws the charts with Chart.js and
+  keeps recent results in this browser tab only. Text from the server is escaped
+  before it is placed in the page.
+-->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -619,6 +626,17 @@
     .ttable th { color:var(--muted); font-weight:500; font-size:.82rem; }
     .ttable th:first-child, .ttable td:first-child { text-align:left; }
     #transitGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:16px; font-size:.82rem; color:var(--muted); }
+    @keyframes rise { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
+    .hero-center > *, #resultsBlock > *, [role="tabpanel"], .check, .error-box { animation: rise .45s ease both; }
+    .hero-center > :nth-child(2) { animation-delay:.08s; }
+    .hero-center > :nth-child(3) { animation-delay:.16s; }
+    button { transition: transform .15s ease, opacity .15s ease, border-color .15s ease; }
+    button:not(:disabled):hover { transform: translateY(-1px); }
+    .help { margin-top:14px; color:var(--muted); font-size:.9rem; } .help summary { cursor:pointer; color:var(--text); } .help li { margin:6px 0; }
+    .error-box { margin-top:12px; border:1px solid #e08a80; border-radius:var(--r-md); padding:16px 18px; color:var(--text); }
+    .error-box p { color:var(--muted); font-size:.85rem; margin:8px 0; }
+    .error-box button { font:inherit; padding:8px 18px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--text); cursor:pointer; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
   </style>
 </head>
 <body>
@@ -657,8 +675,8 @@
       <div class="hero-center">
         <h1>Find transits,<br/><em>screen every period.</em></h1>
         <p class="desc">
-          Inspect NASA TESS brightness curves, isolate repeating transit-like dips,
-          and flag P/2 or 2P harmonic aliases—without treating period checks as planet confirmation.
+          This tool searches NASA TESS brightness measurements for small, repeating dips that a passing planet would cause.
+          It then runs checks to help you judge each dip. It does not confirm that a planet exists.
         </p>
         <div class="hero-actions">
           <button class="btn primary" onclick="runPresetFromHome('WASP-18 b', 0.5, 5.0)">Try Demo (WASP-18 b)</button>
@@ -690,7 +708,7 @@
       <section class="landing-section">
         <div class="landing-head">
           <h2>WASP-18 b · TESS SPOC Fold</h2>
-          <p>Real TESS observations folded at the pipeline's detected period; the phase-zero tick marks the transit epoch.</p>
+          <p>These are real TESS observations of WASP-18, stacked on top of each other once per orbit. The mark at zero shows the middle of the transit.</p>
         </div>
         <div class="preview-card">
           <div class="preview-meta">
@@ -705,28 +723,28 @@
         <div class="screening-copy">
           <div class="landing-head">
             <h2>How It Screens Signals</h2>
-            <p>Two-pass transit search followed by diagnostic checks. Candidates still need centroid and eclipsing-binary follow-up.</p>
+            <p>The app searches for a repeating dip twice, then tests the result. Even a signal that passes still needs follow-up observations.</p>
           </div>
           <div class="screening-steps">
             <article class="screening-step">
               <span class="screening-step-index">01</span>
               <div>
-                <h3>Detrend + BLS Pass 1</h3>
-                <p>Flatten the TESS light curve and scan the requested period range for an initial candidate.</p>
+                <h3>Step 1: First search</h3>
+                <p>The app removes slow changes in the star's brightness. It then looks for a repeating dip within your period range.</p>
               </div>
             </article>
             <article class="screening-step">
               <span class="screening-step-index">02</span>
               <div>
-                <h3>Mask + BLS Pass 2</h3>
-                <p>Mask the initial transit windows, refit the baseline, then rerun BLS to refine period and depth.</p>
+                <h3>Step 2: Refined search</h3>
+                <p>The app hides the dips it found, recalculates the normal brightness, and searches again to improve the period and depth.</p>
               </div>
             </article>
             <article class="screening-step">
               <span class="screening-step-index">03</span>
               <div>
-                <h3>Vetting diagnostics</h3>
-                <p>Compare harmonics, odd/even depths, search boundaries, and a possible secondary dip.</p>
+                <h3>Step 3: Checks</h3>
+                <p>The app tests for common false alarms, such as two stars eclipsing each other or a period that is half or double the true one.</p>
               </div>
             </article>
           </div>
@@ -754,7 +772,7 @@
             <span>Phase-0.5 dip</span>
             <span>Period boundary</span>
           </div>
-          <p class="visual-note">Screening evidence only — not a planet confirmation.</p>
+          <p class="visual-note">These results are screening evidence. They do not confirm a planet.</p>
         </aside>
       </section>
     </main>
@@ -766,7 +784,7 @@
       <div class="page-head">
         <div>
           <h2 id="analysisTitle">Analysis</h2>
-          <p id="analysisSub">Run a target below or reopen a previous analysis from this session.</p>
+          <p id="analysisSub">Enter a star or planet name, then select Analyze. You can also reopen an earlier result from this session.</p>
         </div>
       </div>
 
@@ -806,6 +824,15 @@
           <label for="searchMore" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">Search for more planets (much slower)</label>
         </div>
         <div id="statusText" class="status-line" role="status" aria-live="polite"></div>
+        <details class="help">
+          <summary>New here? How to use this tool</summary>
+          <ol>
+            <li>Choose an example star, or type a name or TIC number.</li>
+            <li>Keep the default settings for your first run, then select <b>Analyze</b>. A run can take a few minutes, so keep this page open.</li>
+            <li>Read the <b>Reliability</b> tab first. "Passed" means a test found no problem. "Inconclusive" means the data could not decide. "Not evaluated" means the test did not run.</li>
+            <li>For extra tests, tick the pixel-level check. To look for other planets, tick the search box. Both make the run slower.</li>
+          </ol>
+        </details>
       </div>
 
       <div id="resultsBlock" style="display:none;">
@@ -824,7 +851,7 @@
           <div class="plot-card">
             <div class="plot-head">
               <div class="plot-title">BLS Periodogram</div>
-              <div id="periodTag" class="legend-note">Dashed line = best period</div>
+              <div id="periodTag" class="legend-note">The dashed line marks the strongest period</div>
             </div>
             <div class="canvas-box"><canvas id="blsCanvas"></canvas></div>
           </div>
@@ -832,7 +859,7 @@
           <div class="plot-card">
             <div class="plot-head">
               <div class="plot-title">Phase-Folded Curve</div>
-              <div class="legend-note">Dim dots = unbinned · Bright line = binned</div>
+              <div class="legend-note">Dots are single measurements. The line shows their averages.</div>
             </div>
             <div class="canvas-box"><canvas id="foldCanvas"></canvas></div>
           </div>
@@ -841,7 +868,7 @@
         <div class="plot-card">
           <div class="plot-head">
             <div class="plot-title">Flattened Light Curve (Transit-Masked)</div>
-            <div class="legend-note">Baseline smoothed with transits masked out</div>
+            <div class="legend-note">The slow changes in brightness have been removed</div>
           </div>
           <div class="canvas-box tall"><canvas id="cleanCanvas"></canvas></div>
         </div>
@@ -1454,6 +1481,26 @@
       renderHistory();
     }
 
+    // Plain-language steps for each kind of failure, with a retry button
+    function showProblem(message, partial) {
+      const m = String(message);
+      let title = "The analysis did not finish", steps = ["Select Try again.", "If it fails again, wait a few minutes and retry."];
+      if (/busy|too many requests/i.test(m)) { title = "The server is busy"; steps = [m, "Then select Try again."]; }
+      else if (partial) { title = "Some data did not load, so these results are incomplete"; steps = ["Select Try again to reload the missing data.", "Do not rely on this result until the warning is gone."]; }
+      else if (/enter a star|period|sectors must/i.test(m)) { title = "Check your settings"; steps = [m]; }
+      else if (/No TESS SPOC/i.test(m)) { title = "No TESS data was found for this name"; steps = ["Check the spelling.", "Try the TIC number, for example TIC 150428135.", "Some stars have no 2-minute TESS data. Try an example star."]; }
+      else if (/download|could not be loaded|closed file|catalog|MAST/i.test(m)) { title = "The data could not be loaded"; steps = ["Select Try again. The NASA archive is sometimes busy.", "If it fails again, wait a few minutes and retry."]; }
+      else if (/Server error 50[234]|Load failed|Failed to fetch|NetworkError/i.test(m)) { title = "The server took too long or could not be reached"; steps = ["Check your internet connection.", "Untick both extra options and set Max sectors to 2.", "Wait a minute, then select Try again."]; }
+      else if (/flat|scatter|cadences|valid transit|finite/i.test(m)) { title = "This data could not give a reliable result"; steps = ["Try a wider period range.", "Change Max sectors to include different data."]; }
+      const box = document.getElementById("statusText");
+      box.innerHTML = '<div class="error-box" role="alert"><strong></strong><ol></ol><p></p><button type="button">Try again</button></div>';
+      box.querySelector("strong").textContent = title;
+      steps.forEach((t) => { const li = document.createElement("li"); li.textContent = t; box.querySelector("ol").appendChild(li); });
+      box.querySelector("p").textContent = partial ? "" : "Details: " + m;
+      box.querySelector("button").onclick = () => runAnalysis();
+      box.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
     async function runAnalysis() {
       const btn = document.getElementById("runBtn");
       const status = document.getElementById("statusText");
@@ -1462,8 +1509,19 @@
       const pmax = parseFloat(document.getElementById("pmaxInput").value);
       const includeTpf = document.getElementById("tpfCheckbox")?.checked || false;
 
+      const sectors = Number(document.getElementById("sectorsInput").value);
+      const invalid = !target ? "Enter a star or planet name, or a TIC number."
+        : !(pmin >= 0.4) ? "Set the minimum period to 0.4 days or more."
+        : !(pmax > pmin) ? "Set the maximum period higher than the minimum period."
+        : !(Number.isInteger(sectors) && sectors >= 1 && sectors <= 8) ? "Max sectors must be a whole number from 1 to 8." : "";
+      if (invalid) { showProblem(invalid); return; }
+
       btn.disabled = true;
+      btn.textContent = "Analyzing…";
       status.textContent = "";
+      const ticker = setInterval(() => {
+        status.textContent = `Working for ${Math.round((performance.now() - startedAt) / 1000)} s. This can take a few minutes, so keep this page open.`;
+      }, 1000);
       const startedAt = performance.now();
 
       setOverlay(true, "searching", `Fetching TESS SPOC data for ${target}…`, "Querying MAST light curve");
@@ -1490,11 +1548,11 @@
           data = JSON.parse(text);
         } catch (e) {
           const hint = [502, 503, 504].includes(res.status)
-            ? "The server timed out or restarted. Try fewer sectors and leave the pixel-level check off."
-            : "Check the server log for the cause.";
+            ? "The server timed out or restarted."
+            : "The server had a problem.";
           throw new Error(`Server error ${res.status}. ${hint}`);
         }
-        if (!res.ok) throw new Error(data.detail || "Analysis failed");
+        if (!res.ok) throw new Error(Array.isArray(data.detail) ? "Check your settings: periods must be from 0.4 to 100 days." : data.detail || "Analysis failed");
 
         const elapsed = performance.now() - startedAt;
         if (elapsed < 1200) {
@@ -1514,11 +1572,16 @@
         saveRuns();
         syncHistoryVisibility();
 
+        clearInterval(ticker);
+        status.textContent = "";
         loadAnalysis(entry);
+        if ((data.warnings || []).some((w) => /could not be loaded|diagnostics failed/i.test(w))) showProblem("partial", true);
       } catch (err) {
         setOverlay(false);
-        status.textContent = `Error: ${err.message}`;
+        clearInterval(ticker);
+        showProblem(err.message);
       } finally {
+        clearInterval(ticker);
         clearTimeout(tWorking);
         clearTimeout(tSolving);
         setOverlay(false);
