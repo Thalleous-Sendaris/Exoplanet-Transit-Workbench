@@ -1,6 +1,7 @@
 # Exoplanet Transit Workbench
 
 Search NASA TESS observations for planets crossing in front of their stars, then test how much to trust what you find.
+**Try it live:** [Exoplanet Transit Workbench](https://exoplanet-transition-workbench.onrender.com)
 
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
