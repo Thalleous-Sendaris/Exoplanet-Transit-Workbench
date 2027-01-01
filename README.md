@@ -4,7 +4,7 @@ Search NASA TESS observations for planets crossing in front of their stars, then
 
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-![Analysis page showing a TOI-700 result](docs/screenshot.png)
+![Analysis page showing a TOI-700 result](screenshot.png)
 
 *A four-sector result for TOI-700 (TIC 150428135). The form shows the WASP-18 b example selected for a next run.*
 
