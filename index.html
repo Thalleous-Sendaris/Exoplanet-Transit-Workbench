@@ -8,37 +8,11 @@
 -->
 <html lang="en">
 <head>
-  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-WHG882ZJ"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Exoplanet Transit Workbench</title>
-  <meta name="description"
-  content="Search NASA TESS data for exoplanet transits—and test how much to trust what you find." />
-  
-  <meta name="robots" content="index, follow" />
-  
-  <link rel="canonical" href="https://exotransit.org/" />
-  
-  <!-- Open Graph: WhatsApp, LinkedIn and Facebook -->
-  <meta property="og:type" content="website" />
-  <meta property="og:title"
-  content="ExoTransit | Explore Worlds Beyond Our Solar System" />
-  <meta property="og:description"
-  content="Explore NASA TESS observations, analyse stellar light curves and investigate potential exoplanet transit signals." />
-  <meta property="og:url" content="https://exotransit.org/" />
-  <meta property="og:site_name" content="ExoTransit" />
-  
-  <!-- Twitter / X -->
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title"
-  content="ExoTransit | Exoplanet Transit Workbench" />
-  <meta name="twitter:description"
-  content="Explore and investigate potential exoplanet transit signals with ExoTransit." />
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/favicon.png" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     :root {
@@ -660,10 +634,19 @@
     .hero-center > :nth-child(3) { animation-delay:.16s; }
     button { transition: transform .15s ease, opacity .15s ease, border-color .15s ease; }
     button:not(:disabled):hover { transform: translateY(-1px); }
-    .help { margin-top:14px; color:var(--muted); font-size:.9rem; } .help summary { cursor:pointer; color:var(--text); } .help li { margin:6px 0; }
-    .error-box { margin-top:12px; border:1px solid #e08a80; border-radius:var(--r-md); padding:16px 18px; color:var(--text); }
-    .error-box p { color:var(--muted); font-size:.85rem; margin:8px 0; }
-    .error-box button { font:inherit; padding:8px 18px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--text); cursor:pointer; }
+    .brand { display:flex; align-items:center; gap:10px; }
+    .brand img { display:block; }
+    .pill, .help-open, .error-box button { font:inherit; font-size:.88rem; padding:9px 20px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--text); cursor:pointer; }
+    .help-open { margin-top:18px; }
+    .help-dialog { width:min(520px, calc(100% - 32px)); margin:auto; padding:0; color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); box-shadow:0 24px 80px rgba(0,0,0,.6); }
+    .help-dialog::backdrop { background:rgba(0,0,0,.7); backdrop-filter:blur(4px); }
+    .help-dialog[open] { animation: rise .3s ease both; }
+    .help-body { padding:26px 28px; } .help-body h3 { margin:0 0 14px; }
+    .help-body ol { margin:0 0 22px; padding-left:20px; color:var(--muted); font-size:.92rem; } .help-body li { margin:10px 0; }
+    .error-box { display:flex; gap:16px; margin:28px 0; padding:20px 22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); color:var(--text); text-align:left; }
+    .error-box svg { flex:none; width:24px; height:24px; color:#e5675c; }
+    .error-box strong { display:block; line-height:24px; }
+    .error-box ul { margin:8px 0 16px; padding-left:18px; color:var(--muted); font-size:.9rem; } .error-box li { margin:4px 0; }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
   </style>
 </head>
@@ -686,7 +669,7 @@
 
   <header>
     <nav class="menubar">
-      <div class="brand" onclick="showView('home')">Exoplanet Transit Workbench</div>
+      <div class="brand" onclick="showView('home')"><img src="/assets/logo.png" alt="" width="28" height="28" />Exoplanet Transit Workbench</div>
       <div class="menu-right">
         <div class="menu-links">
           <button id="nav-home" class="nav-btn active" onclick="showView('home')">Home</button>
@@ -852,15 +835,19 @@
           <label for="searchMore" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">Search for more planets (much slower)</label>
         </div>
         <div id="statusText" class="status-line" role="status" aria-live="polite"></div>
-        <details class="help">
-          <summary>New here? How to use this tool</summary>
-          <ol>
+        <button type="button" class="help-open" onclick="document.getElementById('helpDialog').showModal()">New here? How to use this tool</button>
+        <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle" onclick="if (event.target === this) this.close()">
+          <div class="help-body">
+            <h3 id="helpTitle">How to use this tool</h3>
+            <ol>
             <li>Choose an example star, or type a name or TIC number.</li>
             <li>Keep the default settings for your first run, then select <b>Analyze</b>. A run can take a few minutes, so keep this page open.</li>
             <li>Read the <b>Reliability</b> tab first. "Passed" means a test found no problem. "Inconclusive" means the data could not decide. "Not evaluated" means the test did not run.</li>
             <li>For extra tests, tick the pixel-level check. To look for other planets, tick the search box. Both make the run slower.</li>
-          </ol>
-        </details>
+            </ol>
+            <form method="dialog"><button class="pill">Got it</button></form>
+          </div>
+        </dialog>
       </div>
 
       <div id="resultsBlock" style="display:none;">
@@ -1521,10 +1508,13 @@
       else if (/Server error 50[234]|Load failed|Failed to fetch|NetworkError/i.test(m)) { title = "The server took too long or could not be reached"; steps = ["Check your internet connection.", "Untick both extra options and set Max sectors to 2.", "Wait a minute, then select Try again."]; }
       else if (/flat|scatter|cadences|valid transit|finite/i.test(m)) { title = "This data could not give a reliable result"; steps = ["Try a wider period range.", "Change Max sectors to include different data."]; }
       const box = document.getElementById("statusText");
-      box.innerHTML = '<div class="error-box" role="alert"><strong></strong><ol></ol><p></p><button type="button">Try again</button></div>';
+      box.innerHTML = `<div class="error-box" role="alert">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 17h.01"/></svg>
+        <div><strong></strong><ul></ul><button type="button">Try again</button></div></div>`;
       box.querySelector("strong").textContent = title;
-      steps.forEach((t) => { const li = document.createElement("li"); li.textContent = t; box.querySelector("ol").appendChild(li); });
-      box.querySelector("p").textContent = partial ? "" : "Details: " + m;
+      // unrecognised errors keep their message as an extra step, so nothing is hidden
+      if (!partial && !steps.includes(m) && title === "The analysis did not finish") steps = [m, ...steps];
+      steps.forEach((t) => { const li = document.createElement("li"); li.textContent = t; box.querySelector("ul").appendChild(li); });
       box.querySelector("button").onclick = () => runAnalysis();
       box.scrollIntoView({ behavior: "smooth", block: "center" });
     }
