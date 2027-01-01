@@ -11,7 +11,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Exoplanet Transit Workbench</title>
-  <link rel="icon" type="image/png" sizes="180x180" href="/favicon.ico?v=2" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3" />
+  <link rel="icon" type="image/png" sizes="180x180" href="/assets/favicon.png?v=3" />
   <link rel="apple-touch-icon" href="/assets/favicon.png?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
@@ -666,6 +667,19 @@
     .chip.active, .chip[aria-pressed="true"] { background:rgba(255,255,255,.18); }
     .ttable td { border-bottom:0; }
     .help-open { margin:0 0 0 auto; padding:0 0 3px; background:none; border:0; border-bottom:1px dashed var(--muted); border-radius:0; font-weight:600; color:var(--text); }
+
+    /* one focus ring, and light spinner arrows on the dark fields */
+    input:not([type="checkbox"]) { color-scheme:dark; }
+    input:not([type="checkbox"]):focus, input:not([type="checkbox"]):focus-visible { outline:none; box-shadow:none; border:1px solid var(--silver); }
+    input[type="number"]::-webkit-inner-spin-button { opacity:1; }
+    .opt { display:inline-flex; align-items:center; gap:8px; margin-right:14px; }
+    .opt input { flex:none; margin:0; }
+    @media (max-width: 760px) {
+      .opt { display:flex; width:100%; align-items:flex-start; margin:0 0 6px; }
+      .opt input { margin-top:3px; }
+      .opt label { line-height:1.45; }
+      .help-open { width:100%; margin:10px 0 0; padding:12px 20px; border:0; border-radius:999px; background:rgba(255,255,255,.07); text-align:center; }
+    }
   </style>
 </head>
 <body>
@@ -845,12 +859,12 @@
           <button id="runBtn" class="btn primary run-btn" onclick="runAnalysis()">Analyze</button>
         </div>
         <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <input id="tpfCheckbox" type="checkbox" style="height: auto; width: auto;" />
+          <span class="opt"><input id="tpfCheckbox" type="checkbox" style="height: auto; width: auto;" />
           <label for="tpfCheckbox" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">
             Include TPF centroid check (slower, pixel-level EB screen)
-          </label>
-          <input id="searchMore" type="checkbox" style="height: auto; width: auto; margin-left: 14px;" />
-          <label for="searchMore" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">Search for more planets (much slower)</label>
+          </label></span>
+          <span class="opt"><input id="searchMore" type="checkbox" style="height: auto; width: auto;  " />
+          <label for="searchMore" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">Search for more planets (much slower)</label></span>
           <button type="button" class="help-open" onclick="document.getElementById('helpDialog').showModal()">New here? How to use this tool</button>
         </div>
         <div id="statusText" class="status-line" role="status" aria-live="polite"></div>

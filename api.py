@@ -107,7 +107,7 @@ def serve_ui():
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     """Browsers ask for this address by default, so serve the site icon here too."""
-    return FileResponse("assets/favicon.png", media_type="image/png")
+    return FileResponse("assets/favicon.ico", media_type="image/x-icon")
 
 
 @app.get("/api/health")
