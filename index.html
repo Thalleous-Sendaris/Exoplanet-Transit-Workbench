@@ -11,8 +11,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Exoplanet Transit Workbench</title>
-  <link rel="icon" type="image/png" href="/assets/favicon.png" />
-  <link rel="apple-touch-icon" href="/assets/favicon.png" />
+  <link rel="icon" type="image/png" sizes="180x180" href="/favicon.ico?v=2" />
+  <link rel="apple-touch-icon" href="/assets/favicon.png?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     :root {
@@ -648,6 +648,24 @@
     .error-box strong { display:block; line-height:24px; }
     .error-box ul { margin:8px 0 16px; padding-left:18px; color:var(--muted); font-size:.9rem; } .error-box li { margin:4px 0; }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
+
+    /* Quieter surfaces: space separates sections; lines only sit under headings */
+    .card, .metric, .plot-card, .info-card, .screening-step, .preview-card, .landing-section,
+    .pipeline-wrap, .history-item, .screening-visual, .flow-node, .check-list span, .detail-card,
+    .check, .help-dialog, .error-box, .fit { border:0; }
+    .plot-card, .detail-card, .screening-visual, .flow-node, .check-list span, .history-item, .error-box { background:var(--surface); }
+    .history-item { border-radius:var(--r-md); margin-bottom:10px; padding-left:16px; padding-right:16px; }
+    .check { background:rgba(255,255,255,.035); box-shadow:none; }
+    .check b::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--c); margin-right:8px; vertical-align:1px; }
+    .page-head { border-bottom:1px solid var(--line); padding-bottom:18px; margin-bottom:28px; }
+    .metric { padding-left:0; padding-right:0; }
+    input:not([type="checkbox"]) { border:1px solid transparent; background:rgba(255,255,255,.06); }
+    input:not([type="checkbox"]):focus-visible { border-color:var(--silver); }
+    .chip, .nav-cta, .btn:not(.primary), .pill, .error-box button { border-color:transparent; background:rgba(255,255,255,.07); }
+    .chip:hover, .nav-cta:hover, .btn:not(.primary):hover, .pill:hover { background:rgba(255,255,255,.12); }
+    .chip.active, .chip[aria-pressed="true"] { background:rgba(255,255,255,.18); }
+    .ttable td { border-bottom:0; }
+    .help-open { margin:0 0 0 auto; padding:0 0 3px; background:none; border:0; border-bottom:1px dashed var(--muted); border-radius:0; font-weight:600; color:var(--text); }
   </style>
 </head>
 <body>
@@ -669,7 +687,7 @@
 
   <header>
     <nav class="menubar">
-      <div class="brand" onclick="showView('home')"><img src="/assets/logo.png" alt="" width="28" height="28" />Exoplanet Transit Workbench</div>
+      <div class="brand" onclick="showView('home')"><img src="/assets/logo.png" alt="" width="21" height="21" />Exoplanet Transit Workbench</div>
       <div class="menu-right">
         <div class="menu-links">
           <button id="nav-home" class="nav-btn active" onclick="showView('home')">Home</button>
@@ -833,9 +851,10 @@
           </label>
           <input id="searchMore" type="checkbox" style="height: auto; width: auto; margin-left: 14px;" />
           <label for="searchMore" style="text-transform: none; letter-spacing: 0; font-size: 0.86rem; color: var(--muted); margin: 0;">Search for more planets (much slower)</label>
+          <button type="button" class="help-open" onclick="document.getElementById('helpDialog').showModal()">New here? How to use this tool</button>
         </div>
         <div id="statusText" class="status-line" role="status" aria-live="polite"></div>
-        <button type="button" class="help-open" onclick="document.getElementById('helpDialog').showModal()">New here? How to use this tool</button>
+        
         <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle" onclick="if (event.target === this) this.close()">
           <div class="help-body">
             <h3 id="helpTitle">How to use this tool</h3>

@@ -20,7 +20,7 @@ from security import SECURITY_HEADERS, check_rate_limit, check_target, client_ip
 from supabase_store import get_cached_run, list_recent_runs, save_cached_run
 
 log = logging.getLogger("workbench")
-BASE_DIR = Path(__file__).resolve().parent
+
 # The automatic documentation pages are switched off on the public server.
 app = FastAPI(title="Exoplanet Workbench API", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -103,22 +103,12 @@ def serve_ui():
     """Send the web page."""
     return FileResponse("index.html")
 
-# Serve sitemap.xml for search engines
-@app.get("/sitemap.xml", include_in_schema=False)
-def serve_sitemap():
-    return FileResponse(
-        BASE_DIR / "sitemap.xml",
-        media_type="application/xml"
-    )
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """Browsers ask for this address by default, so serve the site icon here too."""
+    return FileResponse("assets/favicon.png", media_type="image/png")
 
-# Serve robots.txt for search engines
-@app.get("/robots.txt", include_in_schema=False)
-def serve_robots():
-    return FileResponse(
-        BASE_DIR / "robots.txt",
-        media_type="text/plain"
-    )
 
 @app.get("/api/health")
 def health():
