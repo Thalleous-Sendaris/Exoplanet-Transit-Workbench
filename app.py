@@ -1,14 +1,22 @@
+"""Alternative Streamlit interface, for local use: `streamlit run app.py`.
+
+The public website is index.html served by api.py. This file is not part of it and
+has none of the limits in security.py, so do not put it on a public server.
+It needs streamlit and matplotlib installed.
+"""
 import json
 import matplotlib.pyplot as plt
 import streamlit as st
 from pipeline import analyze_target
 
+# Page setup
 st.set_page_config(
     page_title="Exoplanet Transit Workbench",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+# Dark theme for the Streamlit widgets
 st.markdown(
     """
     <style>
@@ -39,6 +47,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# Matching colours for the charts
 plt.rcParams.update({
     "figure.facecolor": "#121824",
     "axes.facecolor": "#0d121b",
@@ -52,12 +61,14 @@ plt.rcParams.update({
     "grid.alpha": 0.6,
 })
 
+# Example stars: label -> (target, minimum period, maximum period) in days
 PRESETS = {
     "WASP-126b (TIC 25155310)": ("TIC 25155310", 1.0, 10.0),
     "L 98-59 (TIC 307210830)": ("TIC 307210830", 1.0, 10.0),
     "TOI-700 (TIC 150428135)": ("TIC 150428135", 2.0, 20.0),
 }
 
+# Sidebar: collect the inputs
 with st.sidebar:
     st.markdown("### Workbench Controls")
     preset_label = st.selectbox("Preset Target", ["Custom"] + list(PRESETS.keys()))
@@ -76,9 +87,11 @@ with st.sidebar:
 st.markdown('<div class="status-pill">TESS SPOC · BLS + MASKED DETRENDING</div>', unsafe_allow_html=True)
 st.markdown("## Exoplanet Transit Workbench")
 
+# Keep the last result while the page reruns
 if "result" not in st.session_state:
     st.session_state.result = None
 
+# Run the analysis when the button is pressed
 if run_btn:
     if p_max <= p_min:
         st.error("Max Period must be greater than Min Period.")
@@ -89,15 +102,18 @@ if run_btn:
                     target=target.strip(),
                     period_min=p_min,
                     period_max=p_max,
+                    include_tpf=include_tpf,  # follow the checkbox (the default is on)
                 )
             except Exception as exc:
                 st.error(f"Pipeline failed: {exc}")
 
+# Nothing to show until a run has finished
 res = st.session_state.result
 if res is None:
     st.info("Choose a preset or TIC ID in the sidebar and click **Run Pipeline** to inspect a light curve.")
     st.stop()
 
+# Headline numbers
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("Orbital Period", f"{res.period_days:.5f} d" if res.period_measured else "Not measured")
 m2.metric("Transit Depth", f"{res.depth_frac:.6f}")
@@ -123,6 +139,7 @@ if res.vetting_score is not None and res.vetting_disposition is not None:
 for warning in res.warnings:
     st.warning(warning)
 
+# Charts and notes
 tab_fit, tab_lc, tab_notes = st.tabs(["Detection & Fold", "Detrended Curve", "Vetting Notes"])
 
 with tab_fit:
@@ -164,11 +181,12 @@ with tab_lc:
 
 with tab_notes:
     st.markdown(
-        "- **Single-sector scope:** Pulls the first TESS SPOC sector for fast interactive runs.\n"
+        "- **Sector scope:** Uses up to four TESS SPOC sectors.\n"
         "- **Multi-planet caveat:** Single-pass BLS prioritizes the strongest periodic dip; companion transits can stay in residuals.\n"
         "- **Vetting screens:** Flags odd/even depth differences and phase-0.5 secondary dips; these are not planet confirmation or a substitute for centroid/EB checks.\n"
         "- **Approximate geometry:** Uses $\\sqrt{\\Delta F / F}$ without limb-darkening or dilution fits."
     )
+    # All values in one place, for reuse by other tools
     export_payload = {
         "target": res.target,
         "period_days": res.period_days,
@@ -204,6 +222,7 @@ with tab_notes:
         "n_sectors_available": res.n_sectors_available,
         "warnings": res.warnings,
     }
+    # Short text report offered as a download
     md_report = (
         f"# Vetting Report: {res.target}\n"
         f"- Period: {res.period_days:.5f} d | Depth: {res.depth_frac:.6f} | Rp/R*: {res.radius_ratio:.4f}\n"

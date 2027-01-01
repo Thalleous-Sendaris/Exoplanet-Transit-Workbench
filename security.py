@@ -34,6 +34,12 @@ def client_ip(request: Request) -> str:
     Behind a hosting proxy the last X-Forwarded-For entry is the one the proxy added.
     Earlier entries are supplied by the visitor and can be faked.
     """
+    # Render serves every site through Cloudflare, which puts the visitor in this header.
+    # Render sets the RENDER variable itself. Elsewhere the header could be faked.
+    if os.getenv("RENDER"):
+        visitor = request.headers.get("cf-connecting-ip", "").strip()
+        if visitor:
+            return visitor
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
         return forwarded.split(",")[-1].strip()
