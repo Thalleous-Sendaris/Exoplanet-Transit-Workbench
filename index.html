@@ -10,7 +10,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Exoplanet Transit Workbench</title>
+  <title>Exoplanet Transit Workbench: free TESS transit search and screening</title>
+  <meta name="description" content="Free exoplanet screening tool. Search NASA TESS light curves for exoplanet transits, model repeating dips and run false-alarm checks from your browser." />
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3" />
   <link rel="icon" type="image/png" sizes="180x180" href="/assets/favicon.png?v=3" />
   <link rel="apple-touch-icon" href="/assets/favicon.png?v=2" />
@@ -716,10 +717,10 @@
   <div id="view-home" class="view active">
     <section class="hero">
       <div class="hero-center">
-        <h1>Find transits,<br/><em>screen every period.</em></h1>
+        <h1>Find the dip.<br/><em>Question the planet.</em></h1>
         <p class="desc">
-          This tool searches NASA TESS brightness measurements for small, repeating dips that a passing planet would cause.
-          It then runs checks to help you judge each dip. It does not confirm that a planet exists.
+          Search NASA TESS light curves for exoplanet transits, model repeating dips and run false-alarm checks, all from your browser.
+          A free exoplanet screening tool, not a confirmation.
         </p>
         <div class="hero-actions">
           <button class="btn primary" onclick="runPresetFromHome('WASP-18 b', 0.5, 5.0)">Try Demo (WASP-18 b)</button>
@@ -731,32 +732,32 @@
 
       <div class="pipeline-wrap">
         <div class="pipeline-row">
-          <span>TESS SPOC</span>
+          <span>NASA TESS data</span>
           <span class="sep">→</span>
-          <span>Coarse Detrend</span>
+          <span>Multi-sector cleanup</span>
           <span class="sep">→</span>
-          <span>BLS Pass 1</span>
+          <span>Transit search</span>
           <span class="sep">→</span>
-          <span>Transit Mask</span>
+          <span>Refined search</span>
           <span class="sep">→</span>
-          <span>Masked Detrend + BLS Pass 2</span>
+          <span>Transit model</span>
           <span class="sep">→</span>
-          <span>P/2, 2P, Odd/Even &amp; Secondary Checks</span>
+          <span>False-alarm checks</span>
         </div>
-        <div class="output-note">Output artifact: downloadable JSON vetting record (not a signal-processing stage)</div>
+        <div class="output-note">Every run ends with a reliability report you can download.</div>
       </div>
     </section>
 
     <main class="container">
       <section class="landing-section">
         <div class="landing-head">
-          <h2>WASP-18 b · TESS SPOC Fold</h2>
-          <p>These are real TESS observations of WASP-18, stacked on top of each other once per orbit. The mark at zero shows the middle of the transit.</p>
+          <h2>A real transit: WASP-18 b</h2>
+          <p>Real TESS observations, folded orbit on orbit. The dip at zero is the planet crossing its star.</p>
         </div>
         <div class="preview-card">
           <div class="preview-meta">
             <span id="previewMeta">Loading real WASP-18 b folded observations…</span>
-            <button class="btn" onclick="openNewAnalysis()">Run Real Target</button>
+            <button class="btn" onclick="openNewAnalysis()">Analyze it live</button>
           </div>
           <div class="preview-box"><canvas id="previewCanvas"></canvas></div>
         </div>
@@ -765,29 +766,29 @@
       <section class="landing-section screening-section">
         <div class="screening-copy">
           <div class="landing-head">
-            <h2>How It Screens Signals</h2>
-            <p>The app searches for a repeating dip twice, then tests the result. Even a signal that passes still needs follow-up observations.</p>
+            <h2>From starlight to evidence</h2>
+            <p>Search, model, then challenge the result. A signal that passes still needs follow-up observations.</p>
           </div>
           <div class="screening-steps">
             <article class="screening-step">
               <span class="screening-step-index">01</span>
               <div>
-                <h3>Step 1: First search</h3>
-                <p>The app removes slow changes in the star's brightness. It then looks for a repeating dip within your period range.</p>
+                <h3>Find the signal</h3>
+                <p>Combine up to eight TESS sectors, remove slow changes in brightness and search your period range for repeating dips.</p>
               </div>
             </article>
             <article class="screening-step">
               <span class="screening-step-index">02</span>
               <div>
-                <h3>Step 2: Refined search</h3>
-                <p>The app hides the dips it found, recalculates the normal brightness, and searches again to improve the period and depth.</p>
+                <h3>Measure the transit</h3>
+                <p>Refine the period and depth, fit a transit model and estimate the planet's size using catalogue data for its star.</p>
               </div>
             </article>
             <article class="screening-step">
               <span class="screening-step-index">03</span>
               <div>
-                <h3>Step 3: Checks</h3>
-                <p>The app tests for common false alarms, such as two stars eclipsing each other or a period that is half or double the true one.</p>
+                <h3>Challenge the result</h3>
+                <p>Test for common false alarms. Add pixel-level checks or a search for more planets when you need them.</p>
               </div>
             </article>
           </div>
@@ -797,25 +798,26 @@
           <div class="flow-list">
             <div class="flow-step">
               <span class="flow-node">01</span>
-              <div><strong>TESS SPOC light curve</strong><small>Observed stellar brightness over time</small></div>
+              <div><strong>TESS SPOC light curve</strong><small>Brightness of the star over time</small></div>
             </div>
             <div class="flow-step">
               <span class="flow-node">02</span>
-              <div><strong>Transit-masked refinement</strong><small>Second detrend and BLS period search</small></div>
+              <div><strong>Transit search and model</strong><small>Two-pass period search and fit</small></div>
             </div>
             <div class="flow-step">
               <span class="flow-node">03</span>
-              <div><strong>Candidate transit</strong><small>Period, epoch, duration, and depth estimate</small></div>
+              <div><strong>Reliability report</strong><small>Period, depth, planet size and checks</small></div>
             </div>
           </div>
-          <div class="checks-heading">VETTING FLAGS</div>
+          <div class="checks-heading">FALSE-ALARM CHECKS</div>
           <div class="check-list">
             <span>P/2 &amp; 2P aliases</span>
             <span>Odd/even depths</span>
-            <span>Phase-0.5 dip</span>
-            <span>Period boundary</span>
+            <span>Secondary eclipse</span>
+            <span>Depth consistency</span>
+            <span>Centroid and aperture (optional)</span>
           </div>
-          <p class="visual-note">These results are screening evidence. They do not confirm a planet.</p>
+          <p class="visual-note">Screening evidence, not planet confirmation.</p>
         </aside>
       </section>
     </main>
